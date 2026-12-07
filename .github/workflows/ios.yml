@@ -1,0 +1,155 @@
+# iOS IPA（签名版）
+#
+# 在 GitHub 的 macos-latest runner 上用 Xcode 编译 + 用户自己的证书签名。
+# 本机是 Linux，没有 Mac / Xcode，无法在本地编译出 IPA —— 必须走这条 Actions 路。
+#
+# 触发：push 到 main 分支，或在 GitHub 网页上点 Actions → Run workflow 手动触发。
+# 产物：ZanApp.ipa（已签名，可装到 iPhone 上），artifact 保留 30 天。
+#
+# 需要的 Secrets（仓库 → Settings → Secrets and variables → Actions → New repository secret）：
+#   BUILD_CERTIFICATE_BASE64        .p12 证书文件转 base64（见 README）
+#   P12_PASSWORD                    .p12 的导出密码
+#   BUILD_PROVISION_PROFILE_BASE64  .mobileprovision 描述文件转 base64
+#   KEYCHAIN_PASSWORD               临时钥匙串密码，自己定一个强密码即可
+#
+# 四项 Secrets 有一项缺失，workflow 会在第一步就明确报错退出，
+# 绝不会静默出一个未签名 / 假签名的包冒充已签名 IPA。
+# 描述文件的 App ID 必须和工程 Bundle ID cn.78dgw.zan 一致，否则签名会失败，见 README。
+#
+# 证书和私钥只存在于 GitHub Secrets 和本次运行的临时钥匙串里，
+# 不要把 .p12 / .mobileprovision / 密码发到聊天里，也不要提交进仓库（.gitignore 已屏蔽）。
+
+name: iOS IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check signing secrets
+        run: |
+          missing=""
+          for name in BUILD_CERTIFICATE_BASE64 P12_PASSWORD BUILD_PROVISION_PROFILE_BASE64 KEYCHAIN_PASSWORD; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::缺少签名 Secrets:$missing"
+            echo "请到仓库 Settings → Secrets and variables → Actions 里配好这 4 项（做法见 README.md），再重新运行。"
+            echo "没有配证书前不会出 IPA，也不会出未签名的包冒充已签名。"
+            exit 1
+          fi
+          echo "签名 Secrets 4 项齐全，继续编译。"
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer || sudo xcode-select -s /Applications/Xcode_16.app/Contents/Developer
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
+
+      - name: Import signing certificate
+        run: |
+          CERT_PATH="$RUNNER_TEMP/build_certificate.p12"
+          PP_PATH="$RUNNER_TEMP/build_pp.mobileprovision"
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          echo -n "$BUILD_CERTIFICATE_BASE64" | base64 --decode -o "$CERT_PATH"
+          echo -n "$BUILD_PROVISION_PROFILE_BASE64" | base64 --decode -o "$PP_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/
+          echo "可用签名身份："
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH" || true
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+
+      - name: Read team and profile from provisioning profile
+        id: signing
+        run: |
+          PP_PATH="$RUNNER_TEMP/build_pp.mobileprovision"
+          PLIST_PATH="$RUNNER_TEMP/profile.plist"
+          security cms -D -i "$PP_PATH" > "$PLIST_PATH"
+          TEAM_ID=$(/usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "$PLIST_PATH")
+          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c "Print :Name" "$PLIST_PATH")
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$PLIST_PATH")
+          echo "team_id=$TEAM_ID" >> "$GITHUB_OUTPUT"
+          echo "profile_name=$PROFILE_NAME" >> "$GITHUB_OUTPUT"
+          echo "profile_uuid=$PROFILE_UUID" >> "$GITHUB_OUTPUT"
+          echo "Team: $TEAM_ID / Profile: $PROFILE_NAME ($PROFILE_UUID)"
+          # 描述文件里声明的 App ID 必须和工程一致，否则后面 archive 一定失败，先在这里说清楚。
+          APP_ID=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:application-identifier" "$PLIST_PATH" || true)
+          echo "描述文件 App ID: $APP_ID（应为 <TeamID>.cn.78dgw.zan）"
+
+      - name: Generate ExportOptions.plist
+        run: |
+          cat > ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>development</string>
+            <key>teamID</key>
+            <string>${{ steps.signing.outputs.team_id }}</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>cn.78dgw.zan</key>
+              <string>${{ steps.signing.outputs.profile_name }}</string>
+            </dict>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>stripSwiftSymbols</key>
+            <true/>
+            <key>compileBitcode</key>
+            <false/>
+          </dict>
+          </plist>
+          EOF
+          echo "ExportOptions.plist 已按描述文件生成（method=development；如需上架 App Store，把 method 改为 app-store-connect 并用发布证书/描述文件）。"
+          cat ExportOptions.plist
+
+      - name: Archive
+        run: |
+          xcodebuild archive \
+            -project ZanApp.xcodeproj \
+            -scheme ZanApp \
+            -configuration Release \
+            -archivePath "$RUNNER_TEMP/ZanApp.xcarchive" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="${{ steps.signing.outputs.team_id }}" \
+            PROVISIONING_PROFILE_SPECIFIER="${{ steps.signing.outputs.profile_name }}" \
+            CODE_SIGN_IDENTITY="Apple Development"
+
+      - name: Export IPA
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/ZanApp.xcarchive" \
+            -exportOptionsPlist ExportOptions.plist \
+            -exportPath "$RUNNER_TEMP/ipa"
+          ls -lh "$RUNNER_TEMP/ipa"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZanApp-ipa
+          path: ${{ runner.temp }}/ipa/*.ipa
+          retention-days: 30
