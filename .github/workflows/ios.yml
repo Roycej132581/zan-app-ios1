@@ -154,7 +154,7 @@ jobs:
           TEAM_ID=$(/usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "$PLIST_PATH")
           PROFILE_NAME=$(/usr/libexec/PlistBuddy -c "Print :Name" "$PLIST_PATH")
           PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$PLIST_PATH")
-          APP_ID=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:application-identifier" "$PLIST_PATH" || true)
+          APP_ID=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:application-identifier" "$PLIST_PATH" 2>/dev/null || echo "NOT_FOUND_IN_PROFILE")
 
           # 取钥匙串里第一条签名身份的完整名称，例如 "Apple Development: xxx (TEAMID)"
           IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
@@ -183,7 +183,7 @@ jobs:
           <plist version="1.0">
           <dict>
             <key>method</key>
-            <string>development</string>
+            <string>app-store-connect</string>
             <key>teamID</key>
             <string>${{ steps.signing.outputs.team_id }}</string>
             <key>provisioningProfiles</key>
@@ -200,7 +200,7 @@ jobs:
           </dict>
           </plist>
           EOF
-          echo "ExportOptions.plist 已按描述文件生成（method=development）。"
+          echo "ExportOptions.plist 已按描述文件生成（method=app-store-connect，对应 Apple Distribution 证书）。"
           cat ExportOptions.plist
 
       - name: Archive
