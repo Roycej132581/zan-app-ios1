@@ -1,7 +1,7 @@
 # iOS IPA（签名版）
 #
 # 在 GitHub 的 macos-latest runner 上用 Xcode 编译 + 用户自己的证书签名。
-# 本机是 Linux，没有 Mac / Xcode，无法在本地编译出 IPA —— 必须走这条 Actions 路。
+# 本机没有 Mac / Xcode，无法在本地编译出 IPA —— 必须走这条 Actions 路。
 #
 # 触发：push 到 main 分支，或在 GitHub 网页上点 Actions → Run workflow 手动触发。
 # 产物：ZanApp.ipa（已签名，可装到 iPhone 上），artifact 保留 30 天。
@@ -12,8 +12,7 @@
 #   BUILD_PROVISION_PROFILE_BASE64  .mobileprovision 描述文件转 base64
 #   KEYCHAIN_PASSWORD               临时钥匙串密码，自己定一个强密码即可
 #
-# 四项 Secrets 有一项缺失，workflow 会在第一步就明确报错退出，
-# 绝不会静默出一个未签名 / 假签名的包冒充已签名 IPA。
+# 四项 Secrets 有一项缺失，workflow 会在第一步就明确报错退出。
 # 描述文件的 App ID 必须和工程 Bundle ID cn.78dgw.zan 一致，否则签名会失败，见 README。
 #
 # 证书和私钥只存在于 GitHub Secrets 和本次运行的临时钥匙串里，
@@ -43,7 +42,6 @@ jobs:
           if [ -n "$missing" ]; then
             echo "::error::缺少签名 Secrets:$missing"
             echo "请到仓库 Settings → Secrets and variables → Actions 里配好这 4 项（做法见 README.md），再重新运行。"
-            echo "没有配证书前不会出 IPA，也不会出未签名的包冒充已签名。"
             exit 1
           fi
           echo "签名 Secrets 4 项齐全，继续编译。"
@@ -61,43 +59,121 @@ jobs:
 
       - name: Import signing certificate
         run: |
+          set -euo pipefail
           CERT_PATH="$RUNNER_TEMP/build_certificate.p12"
           PP_PATH="$RUNNER_TEMP/build_pp.mobileprovision"
           KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
-          echo -n "$BUILD_CERTIFICATE_BASE64" | base64 --decode -o "$CERT_PATH"
-          echo -n "$BUILD_PROVISION_PROFILE_BASE64" | base64 --decode -o "$PP_PATH"
+
+          # 解码：先把 PEM 头尾、换行、空格、CR 全部清掉再 base64 解码。
+          # 这样无论 Secret 是 macOS 的 base64、Linux 的 base64 -w0，还是 Windows
+          # certutil -encode（会带 -----BEGIN/END----- 头尾）产生的，都能解出来。
+          decode_b64() {
+            printf '%s' "$1" \
+              | sed -e 's/-----BEGIN[^-]*-----//g' -e 's/-----END[^-]*-----//g' \
+              | tr -d ' \t\r\n' \
+              | base64 --decode
+          }
+
+          decode_b64 "$BUILD_CERTIFICATE_BASE64" > "$CERT_PATH"
+          decode_b64 "$BUILD_PROVISION_PROFILE_BASE64" > "$PP_PATH"
+
+          CERT_SIZE=$(wc -c < "$CERT_PATH" | tr -d ' ')
+          PP_SIZE=$(wc -c < "$PP_PATH" | tr -d ' ')
+          echo "==== 解码结果 ===="
+          echo "p12 大小: ${CERT_SIZE} 字节"
+          echo "mobileprovision 大小: ${PP_SIZE} 字节"
+          echo "p12 文件类型: $(file -b "$CERT_PATH" || echo unknown)"
+
+          if [ "$CERT_SIZE" -lt 1000 ]; then
+            echo "::error::BUILD_CERTIFICATE_BASE64 解码后只有 ${CERT_SIZE} 字节，不是有效的 .p12 文件。"
+            echo "常见原因：Secret 粘的是空内容或被截断；把 .cer/.crt 当成了 .p12；base64 串不完整。"
+            echo "请在 Windows PowerShell 里重新生成："
+            echo '  [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\路径\证书.p12"))'
+            echo "把输出整串（不带 BEGIN/END 头、不要加换行）粘进 BUILD_CERTIFICATE_BASE64。"
+            exit 1
+          fi
+
+          echo "==== 用 P12_PASSWORD 试解 p12 ===="
+          if ! openssl pkcs12 -in "$CERT_PATH" -info -noout -passin "pass:$P12_PASSWORD" > "$RUNNER_TEMP/p12info.txt" 2>&1; then
+            echo "---- openssl 输出 ----"
+            cat "$RUNNER_TEMP/p12info.txt"
+            echo "::error::.p12 无法用 P12_PASSWORD 打开。"
+            echo "请确认：P12_PASSWORD 就是导出 .p12 时设的那个密码（区分大小写、前后无空格），且 Secret 里存的是完整 .p12 的 base64。"
+            exit 1
+          fi
+          grep -E "MAC|PKCS7 data|Shrouded|Encrypted" "$RUNNER_TEMP/p12info.txt" || true
+          echo "p12 与密码校验通过。"
+
+          # 新版 OpenSSL 3 默认用 PBES2/AES 加密 p12，老一点的 macOS security 解不了，
+          # 会报 "SecKeychainItemImport: Unable to decode the provided data"。
+          # 这里统一重打包成 legacy（PBE-SHA1-3DES）格式，导入成功率最高。
+          echo "==== 转为 macOS 兼容的 legacy PKCS#12 ===="
+          openssl pkcs12 -in "$CERT_PATH" -nodes -passin "pass:$P12_PASSWORD" -out "$RUNNER_TEMP/cert.pem"
+          if ! openssl pkcs12 -export -in "$RUNNER_TEMP/cert.pem" -out "$RUNNER_TEMP/cert_legacy.p12" \
+                 -passout "pass:$P12_PASSWORD" \
+                 -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 2>"$RUNNER_TEMP/legacy.err"; then
+            echo "---- legacy 转换失败 ----"
+            cat "$RUNNER_TEMP/legacy.err"
+            echo "::error::p12 转换失败，通常说明文件里没有私钥。导出 .p12 时请在钥匙串里选中「证书 + 私钥」一起导出。"
+            exit 1
+          fi
+
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$RUNNER_TEMP/cert_legacy.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
           security list-keychain -d user -s "$KEYCHAIN_PATH"
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/
-          echo "可用签名身份："
-          security find-identity -v -p codesigning "$KEYCHAIN_PATH" || true
+
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$PP_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/"
+
+          echo "==== 钥匙串里可用的签名身份 ===="
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+          if ! security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -qE '^ *[0-9]+\)'; then
+            echo "::error::钥匙串里没有可用的代码签名身份（0 valid identities）。"
+            echo "最常见原因：1) .p12 只导出了证书没带私钥；2) 描述文件与证书不匹配。"
+            echo "请在钥匙串访问里重新导出：选中那条「Apple Development / Apple Distribution」身份（带私钥），右键导出为 .p12。"
+            exit 1
+          fi
         env:
           BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
           P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
           BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
 
-      - name: Read team and profile from provisioning profile
+      - name: Read team, profile and signing identity
         id: signing
         run: |
+          set -euo pipefail
           PP_PATH="$RUNNER_TEMP/build_pp.mobileprovision"
           PLIST_PATH="$RUNNER_TEMP/profile.plist"
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+
           security cms -D -i "$PP_PATH" > "$PLIST_PATH"
           TEAM_ID=$(/usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "$PLIST_PATH")
           PROFILE_NAME=$(/usr/libexec/PlistBuddy -c "Print :Name" "$PLIST_PATH")
           PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$PLIST_PATH")
+          APP_ID=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:application-identifier" "$PLIST_PATH" || true)
+
+          # 取钥匙串里第一条签名身份的完整名称，例如 "Apple Development: xxx (TEAMID)"
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
+            | sed -n 's/^[^"]*"\(.*\)".*$/\1/p' | head -n1)
+
           echo "team_id=$TEAM_ID" >> "$GITHUB_OUTPUT"
           echo "profile_name=$PROFILE_NAME" >> "$GITHUB_OUTPUT"
           echo "profile_uuid=$PROFILE_UUID" >> "$GITHUB_OUTPUT"
-          echo "Team: $TEAM_ID / Profile: $PROFILE_NAME ($PROFILE_UUID)"
-          # 描述文件里声明的 App ID 必须和工程一致，否则后面 archive 一定失败，先在这里说清楚。
-          APP_ID=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:application-identifier" "$PLIST_PATH" || true)
-          echo "描述文件 App ID: $APP_ID（应为 <TeamID>.cn.78dgw.zan）"
+          echo "code_sign_identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+
+          echo "Team: $TEAM_ID"
+          echo "描述文件: $PROFILE_NAME ($PROFILE_UUID)"
+          echo "签名身份: $IDENTITY"
+          echo "描述文件 App ID: $APP_ID（应为 ${TEAM_ID}.cn.78dgw.zan）"
+
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::没能从钥匙串取出签名身份，请检查上一步 Import signing certificate 的日志。"
+            exit 1
+          fi
 
       - name: Generate ExportOptions.plist
         run: |
@@ -113,7 +189,7 @@ jobs:
             <key>provisioningProfiles</key>
             <dict>
               <key>cn.78dgw.zan</key>
-              <string>${{ steps.signing.outputs.profile_name }}</string>
+              <string>${{ steps.signing.outputs.profile_uuid }}</string>
             </dict>
             <key>signingStyle</key>
             <string>manual</string>
@@ -124,11 +200,14 @@ jobs:
           </dict>
           </plist>
           EOF
-          echo "ExportOptions.plist 已按描述文件生成（method=development；如需上架 App Store，把 method 改为 app-store-connect 并用发布证书/描述文件）。"
+          echo "ExportOptions.plist 已按描述文件生成（method=development）。"
           cat ExportOptions.plist
 
       - name: Archive
         run: |
+          set -euo pipefail
+          echo "==== 工程可用的 scheme ===="
+          xcodebuild -list -project ZanApp.xcodeproj
           xcodebuild archive \
             -project ZanApp.xcodeproj \
             -scheme ZanApp \
@@ -137,10 +216,11 @@ jobs:
             CODE_SIGN_STYLE=Manual \
             DEVELOPMENT_TEAM="${{ steps.signing.outputs.team_id }}" \
             PROVISIONING_PROFILE_SPECIFIER="${{ steps.signing.outputs.profile_name }}" \
-            CODE_SIGN_IDENTITY="Apple Development"
+            CODE_SIGN_IDENTITY="${{ steps.signing.outputs.code_sign_identity }}"
 
       - name: Export IPA
         run: |
+          set -euo pipefail
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/ZanApp.xcarchive" \
             -exportOptionsPlist ExportOptions.plist \
