@@ -316,7 +316,7 @@ private struct NativeSettings: View {
                         Image(systemName: "person.crop.circle.fill").font(.system(size: 44)).foregroundStyle(.blue)
                         VStack(alignment: .leading) {
                             Text("牛哞哞云").font(.headline)
-                            Text("V6.0.1 原生混合版").font(.subheadline).foregroundStyle(.secondary)
+                            Text("V6.1 原生混合版").font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -357,7 +357,7 @@ private struct LabeledVersion: View {
         HStack {
             Text("当前版本")
             Spacer()
-            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.0.1").foregroundStyle(.secondary)
+            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.1").foregroundStyle(.secondary)
         }
     }
 }
