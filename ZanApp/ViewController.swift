@@ -365,13 +365,50 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             decisionHandler(.cancel)
             return
         }
-        // 电话 / 邮件 / QQ / 微信等外部协议交给系统处理，不在 WebView 里打开。
-        if let scheme = url.scheme, ["tel", "mailto", "mqq", "weixin"].contains(scheme) {
-            UIApplication.shared.open(url)
+        let scheme = url.scheme?.lowercased() ?? ""
+        let external = ["tel", "mailto", "mqq", "weixin", "alipay", "alipays", "alipayqr"]
+        if external.contains(scheme) {
             decisionHandler(.cancel)
+            openExternalURL(url, from: navigationAction)
             return
         }
         decisionHandler(.allow)
+    }
+
+    private func openExternalURL(_ url: URL, from action: WKNavigationAction) {
+        let origin = action.sourceFrame.securityOrigin
+        let host = origin.host.lowercased()
+        let trusted = origin.protocol == "https" && (
+            host == Self.homeURL.host ||
+            host == "alipay.com" || host.hasSuffix(".alipay.com") ||
+            host == "alipay.com.cn" || host.hasSuffix(".alipay.com.cn") ||
+            host == "tenpay.com" || host.hasSuffix(".tenpay.com"))
+        guard trusted else {
+            updateMessage("无法打开外部应用", "请从网站业务页面重新发起操作。")
+            return
+        }
+        UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+            guard !opened else { return }
+            DispatchQueue.main.async {
+                let payment = ["alipay", "alipays", "alipayqr"].contains(url.scheme?.lowercased() ?? "")
+                self?.updateMessage(payment ? "无法打开支付宝" : "无法打开外部应用",
+                    payment ? "请确认已安装支付宝，或使用订单页面的二维码付款。请勿重复创建订单。" : "请确认已安装对应应用。")
+            }
+        }
+    }
+
+    // Handle target="_blank" and window.open without losing the current web session.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction,
+                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard navigationAction.targetFrame == nil, let url = navigationAction.request.url else { return nil }
+        let scheme = url.scheme?.lowercased() ?? ""
+        if ["http", "https"].contains(scheme) {
+            webView.load(navigationAction.request)
+        } else if ["tel", "mailto", "mqq", "weixin", "alipay", "alipays", "alipayqr"].contains(scheme) {
+            openExternalURL(url, from: navigationAction)
+        }
+        return nil
     }
 
     func webView(
