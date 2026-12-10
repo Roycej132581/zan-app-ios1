@@ -12,6 +12,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var webView: WKWebView!
     private var progressView: UIProgressView!
     private var lastPageURL: URL?
+    private var hasStartedBusiness = false
     // A bounded recovery attempt only for a safe GET of the business homepage.
     private var compatibilityMode = UserDefaults.standard.bool(forKey: "niu.web.compatibilityMode.v71")
     private var attemptedHomeRecovery = false
@@ -104,21 +105,26 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
             UIAction(title: "恢复网页特效并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
             UIAction(title: "检查更新", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.checkUpdate(manual: true) },
-            UIAction(title: "记住当前管理台入口", image: UIImage(systemName: "bookmark")) { [weak self] _ in self?.rememberBusinessEntry() },
-            UIAction(title: "清除已记住的业务入口", image: UIImage(systemName: "bookmark.slash")) { [weak self] _ in self?.clearBusinessEntry() },
             UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.sharePage() }
         ])
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: menu)
         updateNavigationButtons()
         configureGlassAppearance()
-        webView.load(URLRequest(url: Self.homeURL))
+        // Metadata checks may run before presentation, but website navigation must not.
         checkUpdate(manual: false)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !hasStartedBusiness else { return }
+        hasStartedBusiness = true
+        webView.load(URLRequest(url: Self.homeURL))
     }
 
     private func configurePageScripts(_ controller: WKUserContentController) {
         controller.removeAllUserScripts()
         guard !compatibilityMode else { return }
-        for script in [Self.loginAutofillScript, Self.glassScript, Self.businessEntryScript] {
+        for script in [Self.loginAutofillScript, Self.glassScript] {
             controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
     }
@@ -251,132 +257,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         onReturnToNativeHome?()
     }
 
-    // Store only a same-origin route, never a session token or an authentication decision.
-    // The actual website still verifies its own login session.
-    private static let businessEntryScript = #"""
-    (() => {
-      if (location.origin !== 'https://zan.78dgw.cn' || window.__niuBusinessEntryV64) return;
-      const key = 'niu.app.businessEntry.v64';
-      const attempt = 'niu.app.businessEntryAttempt.v64';
-      let logoutRequested = false, sawGuestAfterLogout = false, redirecting = false, pending = false;
-      function safeRoute(value) {
-        try {
-          const u = new URL(value, location.origin);
-          if (u.origin !== location.origin || u.username || u.password || u.search) return null;
-          const path = u.pathname === '/' && u.hash.startsWith('#/') ? u.hash.slice(1) : u.pathname;
-          if (u.hash && u.pathname !== '/') return null;
-          if (path.length > 120 || !/^\/(?:[A-Za-z][A-Za-z0-9_-]*)(?:\/[A-Za-z][A-Za-z0-9_-]*)*\/?$/.test(path)) return null;
-          if (/(?:^|\/)(?:login|logout|sign-in|signin|signout|sign-out|register|signup|auth|oauth|callback|reset|payment|pay|order|checkout)(?:\/|$)/i.test(path)) return null;
-          return u.pathname === '/' ? '/' + u.hash : u.pathname;
-        } catch (_) { return null; }
-      }
-      function read() { try { return localStorage.getItem(key); } catch (_) { return null; } }
-      function clear() { try { localStorage.removeItem(key); sessionStorage.removeItem(attempt); } catch (_) {} }
-      function save(route) {
-        try { localStorage.setItem(key, route); sessionStorage.removeItem(attempt); return true; }
-        catch (_) { return false; }
-      }
-      const visible = e => !!(e && e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden');
-      const label = e => (e.innerText || e.getAttribute('aria-label') || e.textContent || '').trim().replace(/\s+/g,'');
-      const controls = () => Array.from(document.querySelectorAll('a,button,[role="button"],[role="menuitem"]'));
-      const logoutLabel = e => /^(退出登录|注销登录|退出账号|退出当前账号|登出|Log\s*out|Sign\s*out)$/i.test(label(e));
-      function root() { return location.pathname === '/' && ['', '#', '#/'].includes(location.hash); }
-      function welcome() {
-        const items = controls().filter(visible).map(label);
-        return items.includes('登录管理台') && items.includes('注册账号');
-      }
-      function loginForm() {
-        return Array.from(document.querySelectorAll('input[type="password"]')).some(visible);
-      }
-      function scan() {
-        if (redirecting || !document.body) return;
-        const guest = root() && welcome();
-        const route = safeRoute(location.href);
-        const logout = controls().some(e => visible(e) && logoutLabel(e));
-        if (logoutRequested) {
-          if (guest || loginForm()) sawGuestAfterLogout = true;
-          if (!(sawGuestAfterLogout && route && logout && !loginForm() && !welcome())) return;
-          logoutRequested = false;
-          sawGuestAfterLogout = false;
-        }
-        if (guest) {
-          const saved = read();
-          const target = saved && safeRoute(saved);
-          if (!target) return;
-          try {
-            if (sessionStorage.getItem(attempt) === '1') { clear(); return; }
-            sessionStorage.setItem(attempt, '1');
-            redirecting = true;
-            location.replace(target);
-          } catch (_) { redirecting = false; }
-          return;
-        }
-        if (loginForm() && !logout) { clear(); return; }
-        if (route && logout && !loginForm() && !welcome()) {
-          try {
-            if (!read() || sessionStorage.getItem(attempt) === '1') save(route);
-            else sessionStorage.removeItem(attempt);
-          } catch (_) {}
-        }
-      }
-      function schedule() {
-        if (pending) return;
-        pending = true;
-        requestAnimationFrame(() => { pending = false; scan(); });
-      }
-      document.addEventListener('click', e => {
-        const target = e.target instanceof Element ? e.target.closest('a,button,[role="button"],[role="menuitem"]') : null;
-        if (target && logoutLabel(target)) {
-          logoutRequested = true;
-          sawGuestAfterLogout = false;
-          clear();
-        }
-        schedule();
-      }, true);
-      window.__niuBusinessEntryV64 = {
-        remember: () => {
-          const route = safeRoute(location.href);
-          return !!(route && !root() && !loginForm() && !welcome() && save(route));
-        },
-        clear: () => { clear(); return true; }
-      };
-      new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class','hidden','aria-hidden','style'] });
-      for (const method of ['pushState', 'replaceState']) {
-        const original = history[method];
-        history[method] = function(...args) { const result = original.apply(this, args); schedule(); return result; };
-      }
-      addEventListener('pageshow', schedule);
-      addEventListener('popstate', schedule);
-      addEventListener('hashchange', schedule);
-      scan();
-    })();
-    """#
-
-    private func rememberBusinessEntry() {
-        guard webView.url?.scheme == "https", webView.url?.host == Self.homeURL.host else {
-            updateMessage("无法记住入口", "请先进入牛哞哞云管理台。")
-            return
-        }
-        let alert = UIAlertController(title: "记住管理台入口", message: "请确认当前页面是已登录的业务管理台首页。只保存网页路径，不保存账号密码；下次仍由网站验证登录。", preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "记住入口", style: .default) { [weak self] _ in
-            guard let self = self else { return }
-            self.webView.evaluateJavaScript("window.__niuBusinessEntryV64?.remember() === true") { [weak self] value, _ in
-                let saved = value as? Bool == true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    self?.updateMessage(saved ? "已记住管理台入口" : "无法记住入口", saved ? "再次进入时将尝试恢复该入口，登录状态以网站为准。" : "请在已登录的管理台首页操作；含参数或登录表单的页面不会保存。")
-                }
-            }
-        })
-        present(alert, animated: true)
-    }
-
-    private func clearBusinessEntry() {
-        guard webView.url?.scheme == "https", webView.url?.host == Self.homeURL.host else { return }
-        webView.evaluateJavaScript("window.__niuBusinessEntryV64?.clear() === true") { [weak self] value, _ in
-            if value as? Bool == true { self?.updateMessage("已清除入口", "不会清除网站登录会话。") }
-        }
-    }
+    // For the V5 comparison build, the website alone decides login and routing.
+    // Existing remembered routes are ignored; cookies and site storage remain intact.
 
     // Enable system password autofill without reading or storing passwords.
     private static let loginAutofillScript = #"""
