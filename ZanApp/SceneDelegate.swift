@@ -1,23 +1,296 @@
 import UIKit
+import SwiftUI
+import LocalAuthentication
+import Network
+
+final class NativeStatus: ObservableObject {
+    @Published var online = false
+    @Published var networkKnown = false
+    @Published var announcement = ""
+    @Published var releaseNotes = ""
+}
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private var shield: UIWindow?
+    private var needsUnlock = false
+    private var authenticating = false
+    private let status = NativeStatus()
+    private let network = NWPathMonitor()
+    private weak var tabs: UITabBarController?
+    private weak var business: ViewController?
+    private let lockKey = "niu.native.appLock"
+    private let themeKey = "niu.native.theme"
 
-    func scene(
-        _ scene: UIScene,
-        willConnectTo session: UISceneSession,
-        options connectionOptions: UIScene.ConnectionOptions
-    ) {
-        guard let windowScene = (scene as? UIWindowScene) else { return }
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
-        window.rootViewController = UINavigationController(rootViewController: ViewController())
+        let tabs = UITabBarController()
+        let web = ViewController()
+        let businessNav = UINavigationController(rootViewController: web)
+        let home = UIHostingController(rootView: NativeHome(status: status,
+            openBusiness: { [weak self] in self?.tabs?.selectedIndex = 1 },
+            openSettings: { [weak self] in self?.tabs?.selectedIndex = 2 }))
+        let settings = UIHostingController(rootView: NativeSettings(status: status,
+            checkUpdate: { [weak self] in
+                guard let self = self, let web = self.business else { return }
+                self.tabs?.selectedIndex = 1
+                web.loadViewIfNeeded()
+                web.checkUpdate(manual: true)
+            },
+            setTheme: { [weak self] value in self?.applyTheme(value) },
+            enableLock: { [weak self] completion in self?.enableLock(completion: completion) }))
+        home.tabBarItem = UITabBarItem(title: "首页", image: UIImage(systemName: "house"), tag: 0)
+        businessNav.tabBarItem = UITabBarItem(title: "业务", image: UIImage(systemName: "square.grid.2x2"), tag: 1)
+        settings.tabBarItem = UITabBarItem(title: "我的", image: UIImage(systemName: "person.crop.circle"), tag: 2)
+        tabs.viewControllers = [home, businessNav, settings]
+        tabs.selectedIndex = 0
+        if #available(iOS 26.0, *) {
+            // UIKit uses the system Liquid Glass tab bar.
+        } else {
+            let appearance = UITabBarAppearance()
+            appearance.configureWithDefaultBackground()
+            tabs.tabBar.standardAppearance = appearance
+            tabs.tabBar.scrollEdgeAppearance = appearance
+        }
+        self.tabs = tabs
+        self.business = web
+        web.updatePresenter = { [weak tabs] in
+            var vc = tabs?.selectedViewController
+            if let nav = vc as? UINavigationController { vc = nav.visibleViewController }
+            while let presented = vc?.presentedViewController { vc = presented }
+            return vc
+        }
+        web.onUpdateFeed = { [weak self] notes, announcement in
+            self?.status.releaseNotes = notes
+            self?.status.announcement = announcement ?? ""
+        }
+        window.rootViewController = tabs
         self.window = window
+        applyTheme(UserDefaults.standard.string(forKey: themeKey) ?? "system")
         window.makeKeyAndVisible()
+        network.pathUpdateHandler = { [weak self] path in
+            DispatchQueue.main.async {
+                self?.status.online = path.status == .satisfied
+                self?.status.networkKnown = true
+            }
+        }
+        network.start(queue: DispatchQueue(label: "niu.network"))
+        needsUnlock = UserDefaults.standard.bool(forKey: lockKey)
+        if needsUnlock { showShield() }
+        else { web.loadViewIfNeeded() }
     }
 
-    func sceneDidDisconnect(_ scene: UIScene) {}
-    func sceneDidBecomeActive(_ scene: UIScene) {}
-    func sceneWillResignActive(_ scene: UIScene) {}
-    func sceneWillEnterForeground(_ scene: UIScene) {}
-    func sceneDidEnterBackground(_ scene: UIScene) {}
+    private func applyTheme(_ value: String) {
+        window?.overrideUserInterfaceStyle = value == "dark" ? .dark : value == "light" ? .light : .unspecified
+    }
+
+    private func enableLock(completion: @escaping (Bool, String?) -> Void) {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            completion(false, "请先在系统设置中设置设备密码或 Face ID。")
+            return
+        }
+        authenticating = true
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "启用牛哞哞云应用锁") { [weak self] ok, _ in
+            DispatchQueue.main.async {
+                self?.authenticating = false
+                completion(ok, ok ? nil : "验证未完成，应用锁未启用。")
+            }
+        }
+    }
+
+    private func showShield() {
+        guard shield == nil, let scene = window?.windowScene else { return }
+        let cover = UIWindow(windowScene: scene)
+        cover.windowLevel = .alert + 1
+        cover.rootViewController = UIHostingController(rootView: NativeLockScreen(unlock: { [weak self] in self?.unlock() }))
+        shield = cover
+        cover.makeKeyAndVisible()
+    }
+
+    private func hideShield() {
+        shield?.isHidden = true
+        shield = nil
+        window?.makeKey()
+    }
+
+    private func unlock() {
+        guard needsUnlock, !authenticating else { return }
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            // If system authentication was removed, avoid exposing a previously locked session.
+            let alert = UIAlertController(title: "无法验证设备身份", message: "请在系统设置恢复设备密码后重试。", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "确定", style: .default))
+            shield?.rootViewController?.present(alert, animated: true)
+            return
+        }
+        authenticating = true
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "解锁牛哞哞云") { [weak self] ok, _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.authenticating = false
+                if ok {
+                    self.needsUnlock = false
+                    self.hideShield()
+                    self.business?.loadViewIfNeeded()
+                }
+            }
+        }
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        if UserDefaults.standard.bool(forKey: lockKey), !authenticating { showShield() }
+    }
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        if UserDefaults.standard.bool(forKey: lockKey) {
+            needsUnlock = true
+            showShield()
+        }
+    }
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        if authenticating { return }
+        if needsUnlock { showShield(); unlock() }
+        else { hideShield() }
+    }
+    func sceneDidDisconnect(_ scene: UIScene) { network.cancel() }
+}
+
+private struct GlassPanel: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: .rect(cornerRadius: 24))
+        } else {
+            content.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+        }
+    }
+}
+
+private struct NativeHome: View {
+    @ObservedObject var status: NativeStatus
+    let openBusiness: () -> Void
+    let openSettings: () -> Void
+
+    var body: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("牛哞哞云").font(.system(size: 34, weight: .bold))
+                            Text("你的专属云端成长助手").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "cloud.sun.fill").font(.system(size: 38)).foregroundStyle(.blue)
+                    }.padding(.top, 8)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Label("云端业务", systemImage: "cloud.fill").font(.headline)
+                        Text("账号管理 · 等级成长 · 会员任务").font(.subheadline)
+                        Text("使用现有网站账号，继续管理你的业务。").font(.footnote).foregroundStyle(.secondary)
+                        Button(action: openBusiness) {
+                            Label("进入业务中心", systemImage: "arrow.right.circle.fill")
+                                .font(.headline).frame(maxWidth: .infinity)
+                        }.buttonStyle(.borderedProminent).tint(.blue)
+                    }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("系统公告", systemImage: "megaphone").font(.headline)
+                        Text(status.announcement.isEmpty ? "暂无已获取的公告" : status.announcement)
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        if !status.releaseNotes.isEmpty {
+                            Text("版本说明：" + status.releaseNotes).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }.padding(18).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
+                    HStack {
+                        Image(systemName: status.networkKnown && status.online ? "wifi" : "wifi.slash")
+                        Text(!status.networkKnown ? "正在检测网络" : status.online ? "设备网络可用" : "设备网络不可用")
+                        Spacer()
+                        Button("设置", action: openSettings)
+                    }.font(.subheadline).padding(18).modifier(GlassPanel())
+                    Text("业务数据以网站实际显示为准").font(.footnote).foregroundStyle(.secondary)
+                }.padding(20)
+            }
+            .background(LinearGradient(colors: [.blue.opacity(0.13), .purple.opacity(0.08), Color(uiColor: .systemBackground)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .navigationBarHidden(true)
+        }.navigationViewStyle(.stack)
+    }
+}
+
+private struct NativeSettings: View {
+    @ObservedObject var status: NativeStatus
+    let checkUpdate: () -> Void
+    let setTheme: (String) -> Void
+    let enableLock: (@escaping (Bool, String?) -> Void) -> Void
+    @AppStorage("niu.native.appLock") private var appLock = false
+    @AppStorage("niu.native.theme") private var theme = "system"
+    @State private var lockPending = false
+    @State private var message: String?
+    @State private var showMessage = false
+    var body: some View {
+        NavigationView {
+            Form {
+                Section {
+                    HStack(spacing: 14) {
+                        Image(systemName: "person.crop.circle.fill").font(.system(size: 44)).foregroundStyle(.blue)
+                        VStack(alignment: .leading) {
+                            Text("牛哞哞云").font(.headline)
+                            Text("V6.0 原生混合版").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Section(header: Text("外观与安全")) {
+                    Picker("界面外观", selection: $theme) {
+                        Text("跟随系统").tag("system")
+                        Text("浅色").tag("light")
+                        Text("深色").tag("dark")
+                    }.onChange(of: theme) { value in setTheme(value) }
+                    Toggle(isOn: Binding(get: { appLock }, set: { value in
+                        if !value { appLock = false; return }
+                        lockPending = true
+                        enableLock { ok, error in
+                            lockPending = false
+                            appLock = ok
+                            if let error = error { message = error; showMessage = true }
+                        }
+                    })) { Label("Face ID / 设备密码应用锁", systemImage: "faceid") }.disabled(lockPending)
+                    Text("应用锁只保护本机访问，不替代网站登录。").font(.footnote).foregroundStyle(.secondary)
+                }
+                Section(header: Text("更新与公告")) {
+                    Button(action: checkUpdate) { Label("检查更新", systemImage: "arrow.down.circle") }
+                    Text(status.announcement.isEmpty ? "暂无已获取的公告" : status.announcement)
+                    if !status.releaseNotes.isEmpty { Text(status.releaseNotes).foregroundStyle(.secondary) }
+                }
+                Section(header: Text("关于")) {
+                    LabeledVersion()
+                    Text("业务由原网站提供，登录会话有效期以网站为准。").font(.footnote).foregroundStyle(.secondary)
+                }
+            }.navigationTitle("我的")
+              .alert("应用锁", isPresented: $showMessage) { Button("确定", role: .cancel) {} } message: { Text(message ?? "") }
+        }.navigationViewStyle(.stack)
+    }
+}
+
+private struct LabeledVersion: View {
+    var body: some View {
+        HStack {
+            Text("当前版本")
+            Spacer()
+            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.0").foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct NativeLockScreen: View {
+    let unlock: () -> Void
+    var body: some View {
+        VStack(spacing: 20) {
+            Image(systemName: "lock.shield.fill").font(.system(size: 64)).foregroundStyle(.blue)
+            Text("牛哞哞云已锁定").font(.title2.bold())
+            Text("请使用 Face ID 或设备密码解锁").foregroundStyle(.secondary)
+            Button(action: unlock) { Label("解锁", systemImage: "faceid").padding(.horizontal, 24) }.buttonStyle(.borderedProminent)
+        }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+    }
 }
