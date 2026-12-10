@@ -148,10 +148,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private static let glassScript = #"""
     (() => {
-      if (location.protocol !== 'https:' || location.hostname !== 'zan.78dgw.cn' || window.__niuGlassV3) return;
-      window.__niuGlassV3 = true;
+      if (location.protocol !== 'https:' || location.hostname !== 'zan.78dgw.cn' || window.__niuGlassV4) return;
+      window.__niuGlassV4 = true;
       const style = document.createElement('style');
-      style.id = 'niu-glass-v3';
+      style.id = 'niu-glass-v4';
       style.textContent = `
         html { background: #d5e4f3 !important; }
         body { background: radial-gradient(ellipse at 12% 10%,#b5d7ff,transparent 55%),radial-gradient(ellipse at 90% 65%,#e9bfe9,transparent 58%),linear-gradient(145deg,#dce9f6,#cbd9ed) !important; background-attachment:fixed !important; }
@@ -170,6 +170,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           box-shadow: inset 0 1px 0 rgba(255,255,255,.85),0 -3px 16px rgba(45,65,100,.10) !important;
         }
         [data-niu-surface="field"] { background-color:var(--niu-tint, rgba(255,255,255,.55)) !important; border-color:rgba(120,145,180,.3) !important; }
+        [data-niu-gradient="1"] { background-image:var(--niu-gradient) !important; }
+        [data-niu-surface="field"] { -webkit-backdrop-filter:blur(14px) saturate(160%) !important; backdrop-filter:blur(14px) saturate(160%) !important; box-shadow:inset 0 1px 1px rgba(255,255,255,.65),0 3px 10px rgba(40,65,95,.12) !important; }
         @media(prefers-reduced-transparency:reduce) {
           [data-niu-surface="glass"],[data-niu-surface="nav"],[data-niu-surface="field"] { background-color:#f2f5fa !important; -webkit-backdrop-filter:none !important; backdrop-filter:none !important; }
         }
@@ -177,13 +179,17 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       (document.head || document.documentElement).appendChild(style);
       const color = c => { const m = c.match(/^rgba?\(([^)]+)\)$/); if (!m) return null; const a=m[1].split(',').map(Number); return a.length>=3 && a.every(Number.isFinite) && (a[3]===undefined || a[3]>.25) ? a : null; };
       function scan() {
-        const nodes = document.querySelectorAll('div,section,article,main,header,footer,nav,aside,form,li,button,input,select,textarea,[role="dialog"],[role="tablist"]');
+        const nodes = document.querySelectorAll('div,section,article,main,header,footer,nav,aside,form,li,button,a,td,th,input,select,textarea,[role="dialog"],[role="tablist"]');
         for (const el of nodes) {
           if (el.hasAttribute('data-niu-surface')) continue;
           const cs=getComputedStyle(el), rect=el.getBoundingClientRect();
           const rgb=color(cs.backgroundColor);
-          if(rect.width<24 || rect.height<20 || !rgb || cs.backgroundImage!=='none') continue;
-          const neutral=Math.min(...rgb.slice(0,3))>=225;
+          if(rect.width<24 || rect.height<20) continue;
+          const gradient=cs.backgroundImage.includes('gradient(') && !cs.backgroundImage.includes('url(');
+          if(!rgb && !gradient) continue;
+          if(cs.backgroundImage.includes('url(')) continue;
+          const tint=rgb || [255,255,255];
+          const neutral=Math.min(...tint.slice(0,3))>=225;
           const tag=el.tagName, role=el.getAttribute('role');
           const cls=typeof el.className==='string'?el.className:'';
           let kind='glass';
@@ -191,8 +197,17 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           else if (tag==='NAV'||tag==='HEADER'||tag==='FOOTER'||role==='tablist'||((cs.position==='fixed'||cs.position==='sticky')&&rect.width>innerWidth*.7&&rect.height<150)) kind='nav';
           else if(role!=='dialog' && (tag==='MAIN'||/^(app|root)$/.test(el.id)|| (rect.width>=innerWidth*.95 && rect.height>=innerHeight*.75 && cs.position==='static' && !/modal|dialog|popup/i.test(cls)))) kind='root';
           if(kind==='root' && !neutral) kind='glass';
-          const alpha=neutral ? .48 : .82;
-          el.style.setProperty('--niu-tint', 'rgba('+rgb.slice(0,3).join(',')+','+alpha+')');
+          const alpha=neutral ? .24 : .64;
+          el.style.setProperty('--niu-tint', 'rgba('+tint.slice(0,3).join(',')+','+alpha+')');
+          if(gradient) {
+            const softened=cs.backgroundImage.replace(/rgba?\(([^)]+)\)/g,(whole,parts)=>{
+              const v=parts.split(',').map(Number);
+              if(v.length<3||!v.every(Number.isFinite))return whole;
+              return 'rgba('+v.slice(0,3).join(',')+','+((v[3]??1)*.65)+')';
+            });
+            el.style.setProperty('--niu-gradient',softened);
+            el.setAttribute('data-niu-gradient','1');
+          }
           el.setAttribute('data-niu-surface',kind);
         }
       }
@@ -212,7 +227,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         applyGlassTheme()
         // 页面标题同步到导航栏（网站有标题时）
         if let pageTitle = webView.title, !pageTitle.isEmpty {
-            title = pageTitle
+            title = (pageTitle.contains("加载中") ? "牛哞哞云" : pageTitle)
         }
     }
 
