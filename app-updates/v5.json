@@ -5,5 +5,11 @@
   "manifest": null,
   "css": "",
   "announcement": "牛哞哞云 V6.1 更新公告：新版已完成未签名构建，签名安装包暂未开放。",
-  "purchaseURL": "https://m.tb.cn/h.juz8Z1m?tk=oK6o6P9Eh4u"
+  "purchaseURL": "https://m.tb.cn/h.juz8Z1m?tk=oK6o6P9Eh4u",
+  "support": {
+    "enabled": true,
+    "qq": "539999624",
+    "wechat": "L213_-",
+    "message": "购买咨询 · 使用帮助 · 售后服务"
+  }
 }
