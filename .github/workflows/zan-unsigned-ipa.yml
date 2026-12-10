@@ -1,4 +1,4 @@
-name: ZanApp unsigned IPA
+name: ZanApp Liquid Glass V2 IPA
 on:
   workflow_dispatch:
   push:
