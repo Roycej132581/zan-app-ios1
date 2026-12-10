@@ -72,7 +72,26 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         toolbarItems = [backButton, spacer, forwardButton, spacer, refreshButton, spacer, shareButton]
         updateNavigationButtons()
 
+        configureGlassAppearance()
         webView.load(URLRequest(url: Self.homeURL))
+    }
+
+    private func configureGlassAppearance() {
+        if #available(iOS 26.0, *) {
+            // Let UIKit provide native Liquid Glass with the iOS 26 SDK.
+            navigationController?.navigationBar.standardAppearance = UINavigationBarAppearance()
+        } else {
+            let nav = UINavigationBarAppearance()
+            nav.configureWithTransparentBackground()
+            nav.backgroundEffect = UIBlurEffect(style: .systemMaterial)
+            navigationController?.navigationBar.standardAppearance = nav
+            navigationController?.navigationBar.scrollEdgeAppearance = nav
+            let bar = UIToolbarAppearance()
+            bar.configureWithTransparentBackground()
+            bar.backgroundEffect = UIBlurEffect(style: .systemMaterial)
+            navigationController?.toolbar.standardAppearance = bar
+            navigationController?.toolbar.scrollEdgeAppearance = bar
+        }
     }
 
     deinit {
@@ -119,10 +138,41 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         present(activity, animated: true)
     }
 
+    private func applyGlassTheme() {
+        guard webView.url?.host == Self.homeURL.host else { return }
+        let script = """
+        (() => {
+          let style = document.getElementById('niu-glass-theme');
+          if (!style) {
+            style = document.createElement('style');
+            style.id = 'niu-glass-theme';
+            document.head.appendChild(style);
+          }
+          style.textContent = `
+            :root { --niu-glass: rgba(255,255,255,.68); --niu-edge: rgba(255,255,255,.65); }
+            @media (prefers-color-scheme: dark) {
+              :root { --niu-glass: rgba(35,35,42,.72); --niu-edge: rgba(255,255,255,.14); }
+            }
+            .card, .el-card, .ant-card, .van-cell-group--inset {
+              background: var(--niu-glass) !important;
+              -webkit-backdrop-filter: blur(20px) saturate(160%);
+              backdrop-filter: blur(20px) saturate(160%);
+              border: 1px solid var(--niu-edge);
+              border-radius: 20px;
+              box-shadow: 0 8px 28px rgba(0,0,0,.08), inset 0 1px 0 var(--niu-edge);
+            }
+            button, .el-button, .van-button { border-radius: 999px; }
+          `;
+        })();
+        """
+        webView.evaluateJavaScript(script, completionHandler: nil)
+    }
+
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         updateNavigationButtons()
+        applyGlassTheme()
         // 页面标题同步到导航栏（网站有标题时）
         if let pageTitle = webView.title, !pageTitle.isEmpty {
             title = pageTitle
