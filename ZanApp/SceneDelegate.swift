@@ -33,7 +33,7 @@ struct SupportConfiguration: Decodable {
 }
 
 enum NativeHomeCard: String, CaseIterable {
-    case purchase, support, business, announcement, network
+    case business, advertisement, purchase, support, announcement, network
 }
 
 struct NativeRemoteConfiguration: Codable {
@@ -43,6 +43,8 @@ struct NativeRemoteConfiguration: Codable {
     var defaultBackgroundURL: String?
     var homeSubtitle: String?
     var customWallpaperEnabled: Bool?
+    var advertisement: FlagshipAdvertisement?
+    var messages: [FlagshipNotice]?
 
     var visibleCards: [NativeHomeCard] {
         let requested = (cardOrder ?? []).compactMap(NativeHomeCard.init(rawValue:))
@@ -74,6 +76,35 @@ struct NativeRemoteConfiguration: Codable {
     static let defaults = NativeRemoteConfiguration()
 }
 
+struct FlagshipAdvertisement: Codable {
+    var enabled: Bool?
+    var title: String?
+    var subtitle: String?
+    var buttonTitle: String?
+    var destinationURL: String?
+    var imageURL: String?
+    var destination: URL? {
+        guard let raw = destinationURL, raw.utf8.count <= 2048,
+              let url = URL(string: raw), url.scheme == "https",
+              let host = url.host, !host.isEmpty, url.user == nil,
+              url.password == nil, url.port == nil else { return nil }
+        return url
+    }
+    var image: URL? {
+        guard let raw = imageURL, raw.utf8.count <= 2048,
+              let url = URL(string: raw), url.scheme == "https", url.host == "update.qqniu.cn",
+              url.user == nil, url.password == nil, url.port == nil,
+              ["jpg", "jpeg", "png", "webp"].contains(url.pathExtension.lowercased()) else { return nil }
+        return url
+    }
+}
+struct FlagshipNotice: Codable, Identifiable {
+    let id: String
+    let title: String
+    let body: String
+    var date: String?
+    var valid: Bool { !id.isEmpty && id.utf8.count <= 128 && !title.isEmpty && title.utf8.count <= 400 && body.utf8.count <= 12000 }
+}
 final class NativeStatus: ObservableObject {
     @Published private(set) var remote = NativeRemoteConfiguration.defaults
     func applyRemoteConfiguration(_ value: NativeRemoteConfiguration) {
@@ -131,7 +162,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UITabBarControllerDeleg
         businessShortcut.view.backgroundColor = .systemBackground
         let home = UIHostingController(rootView: NativeHome(status: status,
             openBusiness: { [weak self] in self?.openBusinessPage() },
-            openSettings: { [weak self] in self?.tabs?.selectedIndex = 2 }))
+            openSettings: { [weak self] in self?.tabs?.selectedIndex = 3 },
+            openMessages: { [weak self] in self?.tabs?.selectedIndex = 2 }))
         let settings = UIHostingController(rootView: NativeSettings(status: status,
             checkUpdate: { [weak self] in
                 guard let self = self, let web = self.business else { return }
@@ -142,8 +174,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UITabBarControllerDeleg
             enableLock: { [weak self] completion in self?.enableLock(completion: completion) }))
         home.tabBarItem = UITabBarItem(title: "首页", image: UIImage(systemName: "house"), tag: 0)
         businessShortcut.tabBarItem = UITabBarItem(title: "业务", image: UIImage(systemName: "square.grid.2x2"), tag: 1)
-        settings.tabBarItem = UITabBarItem(title: "我的", image: UIImage(systemName: "person.crop.circle"), tag: 2)
-        tabs.viewControllers = [home, businessShortcut, settings]
+        let messages = UIHostingController(rootView: FlagshipMessages(status: status, checkUpdate: { [weak self] in
+            guard let web = self?.business else { return }
+            web.loadViewIfNeeded()
+            web.checkUpdate(manual: true)
+        }))
+        messages.tabBarItem = UITabBarItem(title: "消息", image: UIImage(systemName: "bell"), tag: 2)
+        settings.tabBarItem = UITabBarItem(title: "我的", image: UIImage(systemName: "person.crop.circle"), tag: 3)
+        tabs.viewControllers = [home, businessShortcut, messages, settings]
         tabs.delegate = self
         tabs.selectedIndex = 0
         if #available(iOS 26.0, *) {
@@ -222,7 +260,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UITabBarControllerDeleg
     }
 
     private func applyTheme(_ value: String) {
-        window?.overrideUserInterfaceStyle = value == "dark" ? .dark : value == "light" ? .light : .unspecified
+        window?.overrideUserInterfaceStyle = (value == "dark" || value == "gold") ? .dark : value == "light" ? .light : .unspecified
     }
 
     private func enableLock(completion: @escaping (Bool, String?) -> Void) {
@@ -405,13 +443,15 @@ private struct WallpaperControls: View {
 private struct WallpaperBackground: View {
     let image: UIImage?
     let remote: NativeRemoteConfiguration
+    @AppStorage("niu.native.theme") private var theme = "system"
+    @AppStorage("niu.native.wallpaperBlur") private var blurAmount = 0.0
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                LinearGradient(colors: [remote.accent.opacity(0.16), .purple.opacity(0.08), Color(uiColor: .systemBackground)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                LinearGradient(colors: theme == "gold" ? [Color(red: 0.25, green: 0.19, blue: 0.09), Color(red: 0.08, green: 0.08, blue: 0.09), .black] : [remote.accent.opacity(0.16), .purple.opacity(0.08), Color(uiColor: .systemBackground)], startPoint: .topLeading, endPoint: .bottomTrailing)
                 if let image = image {
                     Image(uiImage: image).resizable().scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                        .frame(width: geometry.size.width, height: geometry.size.height).blur(radius: min(max(blurAmount, 0), 24)).clipped()
                     Color(uiColor: .systemBackground).opacity(0.52)
                 } else if let url = remote.backgroundURL {
                     AsyncImage(url: url) { phase in
@@ -441,6 +481,8 @@ private struct NativeHome: View {
     @ObservedObject var status: NativeStatus
     let openBusiness: () -> Void
     let openSettings: () -> Void
+    let openMessages: () -> Void
+    @AppStorage("niu.native.theme") private var theme = "system"
     @State private var purchaseError = false
     @State private var openingPurchase = false
 
@@ -467,14 +509,21 @@ private struct NativeHome: View {
                 VStack(alignment: .leading, spacing: 20) {
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
+                            Text("NIUNIU CLOUD").font(.caption.weight(.semibold)).tracking(3).foregroundStyle(theme == "gold" ? Color(red: 0.83, green: 0.68, blue: 0.36) : status.remote.accent)
                             Text("牛哞哞云").font(.system(size: 34, weight: .bold))
+                            Text("V7.0 · 旗舰版").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                             Text(String((status.remote.homeSubtitle ?? "你的专属云端成长助手").prefix(100))).font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Image(systemName: "cloud.sun.fill").font(.system(size: 38)).foregroundStyle(status.remote.accent)
+                        Button(action: openMessages) { Image(systemName: "bell.badge").font(.system(size: 25)).padding(14) }.buttonStyle(.borderless).accessibilityLabel("消息中心")
                     }.padding(.top, 8)
+                    FlagshipQuickActions(openBusiness: openBusiness, openMessages: openMessages, openSettings: openSettings)
                     ForEach(status.remote.visibleCards, id: \.self) { card in
                         switch card {
+                        case .advertisement:
+                            if status.remote.advertisement?.enabled != false {
+                                FlagshipAdPanel(ad: status.remote.advertisement)
+                            }
                         case .purchase:
                             VStack(alignment: .leading, spacing: 12) {
                                 Label("闲鱼购买专区", systemImage: "bag.fill").font(.headline)
@@ -658,6 +707,7 @@ private struct NativeSettings: View {
     let enableLock: (@escaping (Bool, String?) -> Void) -> Void
     @AppStorage("niu.native.appLock") private var appLock = false
     @AppStorage("niu.native.theme") private var theme = "system"
+    @AppStorage("niu.native.wallpaperBlur") private var blurAmount = 0.0
     @State private var lockPending = false
     @State private var message: String?
     @State private var showMessage = false
@@ -669,18 +719,25 @@ private struct NativeSettings: View {
                         Image(systemName: "person.crop.circle.fill").font(.system(size: 44)).foregroundStyle(.blue)
                         VStack(alignment: .leading) {
                             Text("牛哞哞云").font(.headline)
-                            Text("V6.4 原生混合版").font(.subheadline).foregroundStyle(.secondary)
+                            Text("V" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知") + " 旗舰版").font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
                 }
                 Section(header: Text("外观与安全")) {
                     if status.remote.customWallpaperEnabled != false || status.backgroundImage != nil {
                         WallpaperControls(status: status)
+                        if status.backgroundImage != nil {
+                            VStack(alignment: .leading) {
+                                Text("背景模糊程度")
+                                Slider(value: $blurAmount, in: 0...24, step: 1)
+                            }
+                        }
                     }
                     Picker("界面外观", selection: $theme) {
                         Text("跟随系统").tag("system")
                         Text("浅色").tag("light")
                         Text("深色").tag("dark")
+                        Text("黑金").tag("gold")
                     }.onChange(of: theme) { value in setTheme(value) }
                     Toggle(isOn: Binding(get: { appLock }, set: { value in
                         if !value { appLock = false; return }
@@ -713,7 +770,7 @@ private struct LabeledVersion: View {
         HStack {
             Text("当前版本")
             Spacer()
-            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.4").foregroundStyle(.secondary)
+            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知").foregroundStyle(.secondary)
         }
     }
 }
@@ -728,5 +785,110 @@ private struct NativeLockScreen: View {
             Button(action: unlock) { Label("解锁", systemImage: "faceid").padding(.horizontal, 24) }.buttonStyle(.borderedProminent)
         }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
           .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+    }
+}
+
+
+private struct FlagshipQuickActions: View {
+    let openBusiness: () -> Void
+    let openMessages: () -> Void
+    let openSettings: () -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            shortcut("业务中心", "square.grid.2x2.fill", openBusiness)
+            shortcut("消息中心", "bell.fill", openMessages)
+            shortcut("我的设置", "person.crop.circle", openSettings)
+        }
+    }
+    private func shortcut(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: icon).font(.title2)
+                Text(title).font(.caption.weight(.medium)).multilineTextAlignment(.center)
+            }.padding(.vertical, 16).frame(maxWidth: .infinity)
+                .modifier(GlassPanel())
+        }.buttonStyle(.plain)
+    }
+}
+private struct FlagshipAdPanel: View {
+    let ad: FlagshipAdvertisement?
+    @State private var failed = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("广告专区", systemImage: "sparkles").font(.headline)
+                Spacer()
+                Text("广告").font(.caption2).padding(5)
+                    .background(Color.secondary.opacity(0.12), in: Capsule())
+            }
+            if let image = ad?.image {
+                AsyncImage(url: image) { phase in
+                    if case .success(let picture) = phase {
+                        picture.resizable().scaledToFill().frame(height: 120).clipped()
+                    }
+                }.clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+            Text(String((ad?.title ?? "合作推广").prefix(120))).font(.title3.weight(.semibold))
+            Text(String((ad?.subtitle ?? "广告链接暂未配置").prefix(240))).font(.subheadline).foregroundStyle(.secondary)
+            Button {
+                guard let url = ad?.destination else { return }
+                UIApplication.shared.open(url, options: [:]) { ok in
+                    if !ok { DispatchQueue.main.async { failed = true } }
+                }
+            } label: {
+                Label(String((ad?.buttonTitle ?? "查看详情").prefix(40)), systemImage: "arrow.up.right")
+                    .frame(maxWidth: .infinity)
+            }.buttonStyle(.borderedProminent).disabled(ad?.destination == nil)
+            if let host = ad?.destination?.host { Text(host).font(.caption).foregroundStyle(.secondary) }
+        }
+        .padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
+        .alert("无法打开广告", isPresented: $failed) { Button("确定", role: .cancel) {} } message: { Text("请检查网络或联系平台客服。") }
+    }
+}
+private struct FlagshipMessages: View {
+    @ObservedObject var status: NativeStatus
+    let checkUpdate: () -> Void
+    @AppStorage("niu.native.readNotices") private var readIDs = ""
+    private var notices: [FlagshipNotice] {
+        var seen = Set<String>()
+        return (status.remote.messages ?? []).prefix(50).filter { $0.valid && !$0.id.contains("|") && seen.insert($0.id).inserted }
+    }
+    private func isRead(_ id: String) -> Bool {
+        readIDs.split(separator: "|").contains { $0 == Substring(id) }
+    }
+    private func mark(_ id: String) {
+        if !isRead(id) { readIDs = (Array(readIDs.split(separator: "|").suffix(99)) + [Substring(id)]).joined(separator: "|") }
+    }
+    var body: some View {
+        NavigationView {
+            List {
+                Section(header: Text("系统公告")) {
+                    Text(status.announcement.isEmpty ? "暂无已获取的公告" : status.announcement)
+                    if !status.releaseNotes.isEmpty {
+                        NavigationLink("版本更新说明") { ScrollView { Text(status.releaseNotes).frame(maxWidth: .infinity, alignment: .leading).padding() }.navigationTitle("版本说明") }
+                    }
+                    Button(action: checkUpdate) { Label("检查更新", systemImage: "arrow.down.circle") }
+                }
+                Section(header: Text("平台消息")) {
+                    if notices.isEmpty { Text("暂无平台消息").foregroundStyle(.secondary) }
+                    ForEach(notices) { notice in
+                        NavigationLink {
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 14) {
+                                    Text(notice.title).font(.title2.bold())
+                                    if let date = notice.date { Text(String(date.prefix(50))).font(.caption).foregroundStyle(.secondary) }
+                                    Text(notice.body).textSelection(.enabled)
+                                }.frame(maxWidth: .infinity, alignment: .leading).padding()
+                            }.navigationTitle("消息详情").onAppear { mark(notice.id) }
+                        } label: {
+                            HStack {
+                                if !isRead(notice.id) { Circle().fill(Color.blue).frame(width: 7, height: 7) }
+                                Text(notice.title).lineLimit(2)
+                            }
+                        }
+                    }
+                }
+            }.navigationTitle("消息中心")
+        }.navigationViewStyle(.stack)
     }
 }
