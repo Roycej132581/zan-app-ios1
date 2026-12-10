@@ -1,10 +1,12 @@
-name: ZanApp Liquid Glass V5.0-Cloudflare IPA
+name: ZanApp Liquid Glass V5.0-LoginRecovery IPA
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
       - '.github/workflows/zan-unsigned-ipa.yml'
+      - 'ZanApp/**'
+      - 'ZanApp.xcodeproj/**'
 permissions:
   contents: read
 jobs:
@@ -38,7 +40,7 @@ jobs:
           unzip -tq dist/ZanApp-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: ZanApp-V5.0-Cloudflare-unsigned-ipa
+          name: ZanApp-V5.0-LoginRecovery-unsigned-ipa
           path: dist/ZanApp-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
