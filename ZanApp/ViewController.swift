@@ -12,6 +12,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var progressView: UIProgressView!
     private var lastPageURL: URL?
     private var recoveringWebContent = false
+    var updatePresenter: (() -> UIViewController?)?
+    var onUpdateFeed: ((String, String?) -> Void)?
 
     private lazy var backButton = UIBarButtonItem(
         image: UIImage(systemName: "chevron.left"),
@@ -47,6 +49,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         webView.customUserAgent = nil
+        webView.scrollView.contentInsetAdjustmentBehavior = .automatic
         view = webView
     }
 
@@ -132,6 +135,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
 
     deinit {
+        guard webView != nil else { return }
         webView.removeObserver(self, forKeyPath: #keyPath(WKWebView.estimatedProgress))
         webView.removeObserver(self, forKeyPath: #keyPath(WKWebView.canGoBack))
         webView.removeObserver(self, forKeyPath: #keyPath(WKWebView.canGoForward))
@@ -262,6 +266,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let notes: String
         let manifest: String?
         let css: String?
+        let announcement: String?
     }
     private let updateFeedURL = URL(string: "https://update.qqniu.cn/v5.json")!
     private var remoteCSS: String? = UserDefaults.standard.string(forKey: "niu.remoteCSS.v5")
@@ -277,7 +282,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             """, arguments: ["css": css], in: nil, in: .page, completionHandler: nil)
     }
 
-    private func checkUpdate(manual: Bool) {
+    func checkUpdate(manual: Bool) {
         guard !checkingUpdate else { return }
         checkingUpdate = true
         var request = URLRequest(url: updateFeedURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
@@ -293,12 +298,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     if manual { self.updateMessage("暂时无法获取更新", "请稍后重试。") }
                     return
                 }
+                self.onUpdateFeed?(feed.notes, feed.announcement)
                 if let css = feed.css, css.utf8.count <= 131072 {
                     self.remoteCSS = css
                     UserDefaults.standard.set(css, forKey: "niu.remoteCSS.v5")
                     self.applyRemoteStyle()
                 }
-                let currentBuild = max(500, Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 500)
+                let currentBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 600
                 guard feed.build > currentBuild else {
                     if manual { self.updateMessage("已是最新版本", "当前构建 " + String(currentBuild)) }
                     return
@@ -308,7 +314,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     if manual { self.updateMessage("发现新版本 " + feed.version, "安装包尚未发布。") }
                     return
                 }
-                guard self.presentedViewController == nil else { return }
+                guard let presenter = self.activeUpdatePresenter(), presenter.presentedViewController == nil else { return }
                 let alert = UIAlertController(title: "发现新版本 " + feed.version, message: feed.notes, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "稍后更新", style: .cancel))
                 alert.addAction(UIAlertAction(title: "立即更新", style: .default) { _ in
@@ -318,16 +324,23 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     components.queryItems = [URLQueryItem(name: "action", value: "download-manifest"), URLQueryItem(name: "url", value: url.absoluteString)]
                     if let installURL = components.url { UIApplication.shared.open(installURL) }
                 })
-                self.present(alert, animated: true)
+                presenter.present(alert, animated: true)
             }
         }.resume()
     }
 
+    private func activeUpdatePresenter() -> UIViewController? {
+        let presenter = updatePresenter?() ?? self
+        guard presenter.viewIfLoaded?.window?.isKeyWindow == true,
+              !(presenter is UIAlertController) else { return nil }
+        return presenter
+    }
+
     private func updateMessage(_ title: String, _ message: String) {
-        guard presentedViewController == nil else { return }
+        guard let presenter = activeUpdatePresenter(), presenter.presentedViewController == nil else { return }
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "确定", style: .default))
-        present(alert, animated: true)
+        presenter.present(alert, animated: true)
     }
 
     // MARK: - WKNavigationDelegate
@@ -377,6 +390,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let nsError = error as NSError
         // 用户主动取消加载不弹提示
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
         let alert = UIAlertController(
             title: "加载失败",
             message: "无法打开 zan.78dgw.cn，请检查网络后重试。\n（\(nsError.localizedDescription)）",
