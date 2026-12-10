@@ -14,6 +14,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var recoveringWebContent = false
     private var lastExternalURL: URL?
     private var lastExternalOpenAt = Date.distantPast
+    var onReturnToNativeHome: (() -> Void)?
     var updatePresenter: (() -> UIViewController?)?
     var onUpdateFeed: ((String, String?, String?) -> Void)?
 
@@ -99,39 +100,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         checkUpdate(manual: false)
     }
 
-    // The website already owns its five business tabs. Never show both tab bars.
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        setNativeTabsHidden(true)
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        setNativeTabsHidden(true)
-    }
-
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        // Restore only when switching to a different native tab, not during a payment handoff.
-        if let tabs = tabBarController, tabs.selectedViewController !== navigationController {
-            setNativeTabsHidden(false)
-        }
-    }
-
-    private func setNativeTabsHidden(_ hidden: Bool) {
-        guard let tabs = tabBarController else { return }
-        if #available(iOS 18.0, *) {
-            tabs.setTabBarHidden(hidden, animated: false)
-        } else {
-            tabs.tabBar.isHidden = hidden
-            tabs.view.setNeedsLayout()
-        }
-    }
-
+    // The business controller lives in its own full-screen navigation stack.
     @objc private func returnToNativeHome() {
-        guard let tabs = tabBarController else { return }
-        tabs.selectedIndex = 0
-        setNativeTabsHidden(false)
+        onReturnToNativeHome?()
     }
 
     // Enable system password autofill without reading or storing passwords.
