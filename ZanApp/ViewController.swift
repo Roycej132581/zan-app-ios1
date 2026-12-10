@@ -157,37 +157,42 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         body { background: radial-gradient(ellipse at 12% 10%,#b5d7ff,transparent 55%),radial-gradient(ellipse at 90% 65%,#e9bfe9,transparent 58%),linear-gradient(145deg,#dce9f6,#cbd9ed) !important; background-attachment:fixed !important; }
         [data-niu-surface="root"] { background: transparent !important; }
         [data-niu-surface="glass"] {
-          background-color: rgba(255,255,255,.48) !important;
+          background-color: var(--niu-tint, rgba(255,255,255,.48)) !important;
           -webkit-backdrop-filter: blur(18px) saturate(155%) !important;
           backdrop-filter: blur(18px) saturate(155%) !important;
           box-shadow: inset 0 1px 0 rgba(255,255,255,.8),0 5px 18px rgba(45,65,100,.10) !important;
           border-color: rgba(255,255,255,.65) !important;
         }
         [data-niu-surface="nav"] {
-          background-color: rgba(255,255,255,.62) !important;
+          background-color: var(--niu-tint, rgba(255,255,255,.62)) !important;
           -webkit-backdrop-filter: blur(24px) saturate(170%) !important;
           backdrop-filter: blur(24px) saturate(170%) !important;
           box-shadow: inset 0 1px 0 rgba(255,255,255,.85),0 -3px 16px rgba(45,65,100,.10) !important;
         }
-        [data-niu-surface="field"] { background-color:rgba(255,255,255,.55) !important; border-color:rgba(120,145,180,.3) !important; }
+        [data-niu-surface="field"] { background-color:var(--niu-tint, rgba(255,255,255,.55)) !important; border-color:rgba(120,145,180,.3) !important; }
         @media(prefers-reduced-transparency:reduce) {
           [data-niu-surface="glass"],[data-niu-surface="nav"],[data-niu-surface="field"] { background-color:#f2f5fa !important; -webkit-backdrop-filter:none !important; backdrop-filter:none !important; }
         }
       `;
       (document.head || document.documentElement).appendChild(style);
-      const white = c => { const m = c.match(/^rgba?\(([^)]+)\)$/); if (!m) return false; const a=m[1].split(',').map(Number); return a.length>=3 && Math.min(...a.slice(0,3))>=225 && (a[3]===undefined || a[3]>.7); };
+      const color = c => { const m = c.match(/^rgba?\(([^)]+)\)$/); if (!m) return null; const a=m[1].split(',').map(Number); return a.length>=3 && a.every(Number.isFinite) && (a[3]===undefined || a[3]>.25) ? a : null; };
       function scan() {
         const nodes = document.querySelectorAll('div,section,article,main,header,footer,nav,aside,form,li,button,input,select,textarea,[role="dialog"],[role="tablist"]');
         for (const el of nodes) {
           if (el.hasAttribute('data-niu-surface')) continue;
           const cs=getComputedStyle(el), rect=el.getBoundingClientRect();
-          if(rect.width<24 || rect.height<20 || !white(cs.backgroundColor) || cs.backgroundImage!=='none') continue;
+          const rgb=color(cs.backgroundColor);
+          if(rect.width<24 || rect.height<20 || !rgb || cs.backgroundImage!=='none') continue;
+          const neutral=Math.min(...rgb.slice(0,3))>=225;
           const tag=el.tagName, role=el.getAttribute('role');
           const cls=typeof el.className==='string'?el.className:'';
           let kind='glass';
           if (/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(tag)) kind='field';
           else if (tag==='NAV'||tag==='HEADER'||tag==='FOOTER'||role==='tablist'||((cs.position==='fixed'||cs.position==='sticky')&&rect.width>innerWidth*.7&&rect.height<150)) kind='nav';
           else if(role!=='dialog' && (tag==='MAIN'||/^(app|root)$/.test(el.id)|| (rect.width>=innerWidth*.95 && rect.height>=innerHeight*.75 && cs.position==='static' && !/modal|dialog|popup/i.test(cls)))) kind='root';
+          if(kind==='root' && !neutral) kind='glass';
+          const alpha=neutral ? .48 : .82;
+          el.style.setProperty('--niu-tint', 'rgba('+rgb.slice(0,3).join(',')+','+alpha+')');
           el.setAttribute('data-niu-surface',kind);
         }
       }
