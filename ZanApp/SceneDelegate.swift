@@ -32,7 +32,53 @@ struct SupportConfiguration: Decodable {
     }
 }
 
+enum NativeHomeCard: String, CaseIterable {
+    case purchase, support, business, announcement, network
+}
+
+struct NativeRemoteConfiguration: Codable {
+    var cardOrder: [String]?
+    var hiddenCards: [String]?
+    var accentColor: String?
+    var defaultBackgroundURL: String?
+    var homeSubtitle: String?
+    var customWallpaperEnabled: Bool?
+
+    var visibleCards: [NativeHomeCard] {
+        let requested = (cardOrder ?? []).compactMap(NativeHomeCard.init(rawValue:))
+        let hidden = Set((hiddenCards ?? []).compactMap(NativeHomeCard.init(rawValue:)))
+        var result: [NativeHomeCard] = []
+        for card in requested + NativeHomeCard.allCases {
+            // The business tab and settings remain available regardless of remote configuration.
+            if !hidden.contains(card), !result.contains(card) { result.append(card) }
+        }
+        return result
+    }
+
+    var accent: Color {
+        guard let raw = accentColor, raw.count == 7, raw.first == "#",
+              let rgb = UInt32(raw.dropFirst(), radix: 16) else { return .blue }
+        return Color(red: Double((rgb >> 16) & 255) / 255,
+                     green: Double((rgb >> 8) & 255) / 255,
+                     blue: Double(rgb & 255) / 255)
+    }
+
+    var backgroundURL: URL? {
+        guard let raw = defaultBackgroundURL, raw.utf8.count <= 2048,
+              let url = URL(string: raw), url.scheme == "https", url.host == "update.qqniu.cn",
+              url.user == nil, url.password == nil, url.port == nil,
+              ["png", "jpg", "jpeg", "webp"].contains(url.pathExtension.lowercased()) else { return nil }
+        return url
+    }
+
+    static let defaults = NativeRemoteConfiguration()
+}
+
 final class NativeStatus: ObservableObject {
+    @Published private(set) var remote = NativeRemoteConfiguration.defaults
+    func applyRemoteConfiguration(_ value: NativeRemoteConfiguration) {
+        remote = value
+    }
     @Published private(set) var backgroundImage: UIImage? = WallpaperStore.load()
     @Published var online = false
 
@@ -127,6 +173,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UITabBarControllerDeleg
             self?.status.announcement = announcement ?? ""
             self?.status.setPurchaseURL(purchaseURL)
             self?.status.support = support
+        }
+        web.onNativeConfiguration = { [weak self] config in
+            self?.status.applyRemoteConfiguration(config)
+        }
+        if let data = UserDefaults.standard.data(forKey: "niu.native.remoteConfig.v1"),
+           let cached = try? JSONDecoder().decode(NativeRemoteConfiguration.self, from: data) {
+            status.applyRemoteConfiguration(cached)
         }
         window.rootViewController = tabs
         self.window = window
@@ -351,14 +404,23 @@ private struct WallpaperControls: View {
 
 private struct WallpaperBackground: View {
     let image: UIImage?
+    let remote: NativeRemoteConfiguration
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                LinearGradient(colors: [.blue.opacity(0.13), .purple.opacity(0.08), Color(uiColor: .systemBackground)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                LinearGradient(colors: [remote.accent.opacity(0.16), .purple.opacity(0.08), Color(uiColor: .systemBackground)], startPoint: .topLeading, endPoint: .bottomTrailing)
                 if let image = image {
                     Image(uiImage: image).resizable().scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height).clipped()
                     Color(uiColor: .systemBackground).opacity(0.52)
+                } else if let url = remote.backgroundURL {
+                    AsyncImage(url: url) { phase in
+                        if case .success(let picture) = phase {
+                            picture.resizable().scaledToFill()
+                                .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                                .overlay(Color(uiColor: .systemBackground).opacity(0.52))
+                        }
+                    }
                 }
             }
         }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
@@ -406,55 +468,64 @@ private struct NativeHome: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
                             Text("牛哞哞云").font(.system(size: 34, weight: .bold))
-                            Text("你的专属云端成长助手").font(.subheadline).foregroundStyle(.secondary)
+                            Text(String((status.remote.homeSubtitle ?? "你的专属云端成长助手").prefix(100))).font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Image(systemName: "cloud.sun.fill").font(.system(size: 38)).foregroundStyle(.blue)
+                        Image(systemName: "cloud.sun.fill").font(.system(size: 38)).foregroundStyle(status.remote.accent)
                     }.padding(.top, 8)
-                    VStack(alignment: .leading, spacing: 12) {
-                        Label("闲鱼购买专区", systemImage: "bag.fill").font(.headline)
-                        Text("QQ等级加速代挂").font(.subheadline)
-                        Text("前往闲鱼商品页面购买，交易以闲鱼页面为准。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        Button(action: openPurchase) {
-                            Label("立即前往闲鱼购买", systemImage: "arrow.up.right")
-                                .font(.headline)
-                                .foregroundStyle(Color.black)
-                                .padding(.vertical, 13)
-                                .frame(maxWidth: .infinity)
-                                .background(Color(red: 1, green: 0.88, blue: 0.23), in: Capsule())
-                        }.buttonStyle(.plain).disabled(openingPurchase)
-                    }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
-                    if status.support?.enabled != false {
-                        SupportPanel(config: status.support)
-                    }
-                    VStack(alignment: .leading, spacing: 14) {
-                        Label("云端业务", systemImage: "cloud.fill").font(.headline)
-                        Text("账号管理 · 等级成长 · 会员任务").font(.subheadline)
-                        Text("使用现有网站账号，继续管理你的业务。").font(.footnote).foregroundStyle(.secondary)
-                        Button(action: openBusiness) {
-                            Label("进入业务中心", systemImage: "arrow.right.circle.fill")
-                                .font(.headline).frame(maxWidth: .infinity)
-                        }.buttonStyle(.borderedProminent).tint(.blue)
-                    }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("系统公告", systemImage: "megaphone").font(.headline)
-                        Text(status.announcement.isEmpty ? "暂无已获取的公告" : status.announcement)
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        if !status.releaseNotes.isEmpty {
-                            Text("版本说明：" + status.releaseNotes).font(.footnote).foregroundStyle(.secondary)
+                    ForEach(status.remote.visibleCards, id: \.self) { card in
+                        switch card {
+                        case .purchase:
+                            VStack(alignment: .leading, spacing: 12) {
+                                Label("闲鱼购买专区", systemImage: "bag.fill").font(.headline)
+                                Text("QQ等级加速代挂").font(.subheadline)
+                                Text("前往闲鱼商品页面购买，交易以闲鱼页面为准。")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                Button(action: openPurchase) {
+                                    Label("立即前往闲鱼购买", systemImage: "arrow.up.right")
+                                        .font(.headline)
+                                        .foregroundStyle(Color.black)
+                                        .padding(.vertical, 13)
+                                        .frame(maxWidth: .infinity)
+                                        .background(Color(red: 1, green: 0.88, blue: 0.23), in: Capsule())
+                                }.buttonStyle(.plain).disabled(openingPurchase)
+                            }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
+                        case .support:
+                            if status.support?.enabled != false {
+                                SupportPanel(config: status.support)
+                            }
+                        case .business:
+                            VStack(alignment: .leading, spacing: 14) {
+                                Label("云端业务", systemImage: "cloud.fill").font(.headline)
+                                Text("账号管理 · 等级成长 · 会员任务").font(.subheadline)
+                                Text("使用现有网站账号，继续管理你的业务。").font(.footnote).foregroundStyle(.secondary)
+                                Button(action: openBusiness) {
+                                    Label("进入业务中心", systemImage: "arrow.right.circle.fill")
+                                        .font(.headline).frame(maxWidth: .infinity)
+                                }.buttonStyle(.borderedProminent).tint(status.remote.accent)
+                            }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
+                        case .announcement:
+                            VStack(alignment: .leading, spacing: 10) {
+                                Label("系统公告", systemImage: "megaphone").font(.headline)
+                                Text(status.announcement.isEmpty ? "暂无已获取的公告" : status.announcement)
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                if !status.releaseNotes.isEmpty {
+                                    Text("版本说明：" + status.releaseNotes).font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }.padding(18).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
+                        case .network:
+                            HStack {
+                                Image(systemName: status.networkKnown && status.online ? "wifi" : "wifi.slash")
+                                Text(!status.networkKnown ? "正在检测网络" : status.online ? "设备网络可用" : "设备网络不可用")
+                                Spacer()
+                                Button("设置", action: openSettings)
+                            }.font(.subheadline).padding(18).modifier(GlassPanel())
                         }
-                    }.padding(18).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
-                    HStack {
-                        Image(systemName: status.networkKnown && status.online ? "wifi" : "wifi.slash")
-                        Text(!status.networkKnown ? "正在检测网络" : status.online ? "设备网络可用" : "设备网络不可用")
-                        Spacer()
-                        Button("设置", action: openSettings)
-                    }.font(.subheadline).padding(18).modifier(GlassPanel())
+                    }
                     Text("业务数据以网站实际显示为准").font(.footnote).foregroundStyle(.secondary)
                 }.padding(20)
             }
-            .background(WallpaperBackground(image: status.backgroundImage))
+            .background(WallpaperBackground(image: status.backgroundImage, remote: status.remote))
             .navigationBarHidden(true)
             .alert("无法打开购买链接", isPresented: $purchaseError) {
                 Button("确定", role: .cancel) {}
@@ -603,7 +674,9 @@ private struct NativeSettings: View {
                     }
                 }
                 Section(header: Text("外观与安全")) {
-                    WallpaperControls(status: status)
+                    if status.remote.customWallpaperEnabled != false || status.backgroundImage != nil {
+                        WallpaperControls(status: status)
+                    }
                     Picker("界面外观", selection: $theme) {
                         Text("跟随系统").tag("system")
                         Text("浅色").tag("light")

@@ -15,6 +15,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var lastExternalURL: URL?
     private var lastExternalOpenAt = Date.distantPast
     var onReturnToNativeHome: (() -> Void)?
+    var onNativeConfiguration: ((NativeRemoteConfiguration) -> Void)?
     var updatePresenter: (() -> UIViewController?)?
     var onUpdateFeed: ((String, String?, String?, SupportConfiguration?) -> Void)?
 
@@ -317,6 +318,21 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     return
                 }
                 self.onUpdateFeed?(feed.notes, feed.announcement, feed.purchaseURL, feed.support)
+                // Parse independently so malformed optional native settings cannot block updates.
+                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    if let native = json["nativeConfig"] {
+                        if native is NSNull {
+                            UserDefaults.standard.removeObject(forKey: "niu.native.remoteConfig.v1")
+                            self.onNativeConfiguration?(.defaults)
+                        } else if JSONSerialization.isValidJSONObject(native),
+                                  let encoded = try? JSONSerialization.data(withJSONObject: native),
+                                  encoded.count <= 16384,
+                                  let configuration = try? JSONDecoder().decode(NativeRemoteConfiguration.self, from: encoded) {
+                            UserDefaults.standard.set(encoded, forKey: "niu.native.remoteConfig.v1")
+                            self.onNativeConfiguration?(configuration)
+                        }
+                    }
+                }
                 if let css = feed.css, css.utf8.count <= 131072 {
                     self.remoteCSS = css
                     UserDefaults.standard.set(css, forKey: "niu.remoteCSS.v5")
