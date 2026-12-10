@@ -1,0 +1,6 @@
+/v5.json
+  Cache-Control: no-store
+  X-Content-Type-Options: nosniff
+/*.plist
+  Content-Type: application/xml
+  Cache-Control: no-store
