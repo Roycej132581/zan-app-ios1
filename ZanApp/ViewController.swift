@@ -173,8 +173,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         if (loginForm() && !logout) { clear(); return; }
         if (route && logout && !loginForm() && !welcome()) {
-          if (!read() || sessionStorage.getItem(attempt) === '1') save(route);
-          else { try { sessionStorage.removeItem(attempt); } catch (_) {} }
+          try {
+            if (!read() || sessionStorage.getItem(attempt) === '1') save(route);
+            else sessionStorage.removeItem(attempt);
+          } catch (_) {}
         }
       }
       function schedule() {
@@ -597,7 +599,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         webView.scrollView.refreshControl?.endRefreshing()
         if let url = webView.url, url.scheme == "https", url.host == Self.homeURL.host,
            url.query == nil, url.fragment == nil, url.user == nil, url.password == nil,
-           url.path.range(of: #"(?:^|/)(?:login|logout|auth|oauth|callback|reset|payment|pay|order|checkout)(?:/|$)"#, options: .caseInsensitive.union(.regularExpression)) == nil {
+           url.path.range(of: #"(?:^|/)(?:login|logout|auth|oauth|callback|reset|payment|pay|order|checkout)(?:/|$)"#, options: [.caseInsensitive, .regularExpression]) == nil {
             lastPageURL = url
         }
         updateNavigationButtons()
