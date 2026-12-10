@@ -79,7 +79,38 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private func configureGlassAppearance() {
         if #available(iOS 26.0, *) {
             // Let UIKit provide native Liquid Glass with the iOS 26 SDK.
-            navigationController?.navigationBar.standardAppearance = UINavigationBarAppearance()
+            navigationController?.navigationBar.isTranslucent = true
+            navigationController?.toolbar.isTranslucent = true
+            navigationController?.isToolbarHidden = true
+            let glass = UIVisualEffectView(effect: UIGlassEffect())
+            glass.translatesAutoresizingMaskIntoConstraints = false
+            glass.layer.cornerRadius = 27
+            glass.clipsToBounds = true
+            glass.isUserInteractionEnabled = true
+            let stack = UIStackView()
+            stack.axis = .horizontal
+            stack.distribution = .fillEqually
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            for (symbol, action) in [("chevron.left", #selector(goBack)), ("chevron.right", #selector(goForward)), ("arrow.clockwise", #selector(reloadPage)), ("square.and.arrow.up", #selector(sharePage))] {
+                let button = UIButton(type: .system)
+                button.setImage(UIImage(systemName: symbol), for: .normal)
+                button.addTarget(self, action: action, for: .touchUpInside)
+                stack.addArrangedSubview(button)
+            }
+            view.addSubview(glass)
+            glass.contentView.addSubview(stack)
+            NSLayoutConstraint.activate([
+                glass.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+                glass.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+                glass.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+                glass.heightAnchor.constraint(equalToConstant: 54),
+                stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
+                stack.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
+                stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor)
+            ])
+            webView.scrollView.contentInset.bottom = 72
+            webView.scrollView.verticalScrollIndicatorInsets.bottom = 72
         } else {
             let nav = UINavigationBarAppearance()
             nav.configureWithTransparentBackground()
@@ -133,13 +164,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         guard let url = webView.url else { return }
         let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         if let popover = activity.popoverPresentationController {
-            popover.barButtonItem = shareButton
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 80, width: 1, height: 1)
         }
         present(activity, animated: true)
     }
 
     private func applyGlassTheme() {
-        guard webView.url?.host == Self.homeURL.host else { return }
+        guard webView.url?.scheme == "https", webView.url?.host == Self.homeURL.host else { return }
         let script = """
         (() => {
           let style = document.getElementById('niu-glass-theme');
@@ -161,7 +193,28 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               border-radius: 20px;
               box-shadow: 0 8px 28px rgba(0,0,0,.08), inset 0 1px 0 var(--niu-edge);
             }
-            button, .el-button, .van-button { border-radius: 999px; }
+            html { background: #dce7f4 !important; }
+            body { background: radial-gradient(ellipse at 10% 15%, #d1e6ff, transparent 60%), radial-gradient(ellipse at 90% 60%, #f5d9ef, transparent 65%), #e5edf5 !important; background-attachment: fixed !important; }
+            :is(header, nav, aside, dialog, [role="dialog"], [role="menu"], [class*="card" i], [class*="panel" i], [class*="modal" i], [class*="dropdown" i], [class*="popup" i], [class*="quick" i], [class*="widget" i], [class*="bg-white"], .bg-light, .list-group, .table-responsive) {
+              background-color: var(--niu-glass) !important;
+              -webkit-backdrop-filter: blur(24px) saturate(170%);
+              backdrop-filter: blur(24px) saturate(170%);
+              border-color: var(--niu-edge) !important;
+              box-shadow: 0 6px 22px rgba(30,50,80,.10), inset 0 1px 1px var(--niu-edge);
+            }
+            :is(button, .btn, .el-button, .van-button, input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+              border-radius: 18px !important;
+              -webkit-backdrop-filter: blur(16px) saturate(150%);
+              backdrop-filter: blur(16px) saturate(150%);
+              box-shadow: inset 0 1px 1px var(--niu-edge), 0 3px 10px rgba(30,50,80,.08);
+            }
+            @media (prefers-color-scheme: dark) {
+              html { background: #171d2b !important; }
+              body { background: radial-gradient(ellipse at 10% 15%, #263b58, transparent 60%), radial-gradient(ellipse at 90% 60%, #392d49, transparent 65%), #171d2b !important; background-attachment: fixed !important; }
+            }
+            @media (prefers-reduced-transparency: reduce) {
+              :is(header, nav, aside, dialog, [role="dialog"], [class*="card" i], [class*="panel" i]) { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+            }
           `;
         })();
         """
