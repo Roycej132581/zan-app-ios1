@@ -1,4 +1,4 @@
-name: ZanApp Liquid Glass V5.0 IPA
+name: ZanApp Liquid Glass V5.0-Cloudflare IPA
 on:
   workflow_dispatch:
   push:
@@ -38,7 +38,7 @@ jobs:
           unzip -tq dist/ZanApp-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: ZanApp-V5.0-unsigned-ipa
+          name: ZanApp-V5.0-Cloudflare-unsigned-ipa
           path: dist/ZanApp-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
