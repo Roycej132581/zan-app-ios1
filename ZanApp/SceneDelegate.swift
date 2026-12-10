@@ -33,7 +33,7 @@ struct SupportConfiguration: Decodable {
 }
 
 enum NativeHomeCard: String, CaseIterable {
-    case business, advertisement, purchase, support, announcement, network
+    case business, purchase, advertisement, support, announcement, network
 }
 
 struct NativeRemoteConfiguration: Codable {
@@ -64,6 +64,14 @@ struct NativeRemoteConfiguration: Codable {
         for card in requested + NativeHomeCard.allCases {
             // The business tab and settings remain available regardless of remote configuration.
             if !hidden.contains(card), !result.contains(card) { result.append(card) }
+        }
+        // Keep the compact sponsored row directly below the purchase card,
+        // even when a previously cached remote card order places it elsewhere.
+        if result.contains(.advertisement), result.contains(.purchase) {
+            result.removeAll { $0 == .advertisement }
+            if let purchaseIndex = result.firstIndex(of: .purchase) {
+                result.insert(.advertisement, at: purchaseIndex + 1)
+            }
         }
         return result
     }
@@ -826,32 +834,48 @@ private struct FlagshipAdPanel: View {
     @State private var failed = false
     @State private var confirmExternal = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("广告专区", systemImage: "sparkles").font(.headline)
-                Spacer()
-                Text("广告").font(.caption2).padding(5)
-                    .background(Color.secondary.opacity(0.12), in: Capsule())
-            }
-            if let image = ad?.image {
-                AsyncImage(url: image) { phase in
-                    if case .success(let picture) = phase {
-                        picture.resizable().scaledToFill().frame(height: 120).clipped()
+        Button {
+            guard ad?.destination != nil else { return }
+            confirmExternal = true
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9)
+                        .fill(Color.secondary.opacity(0.10))
+                    if let image = ad?.image {
+                        AsyncImage(url: image) { phase in
+                            if case .success(let picture) = phase {
+                                picture.resizable().scaledToFill()
+                            } else {
+                                Image(systemName: "sparkles").font(.subheadline)
+                            }
+                        }.frame(width: 36, height: 36).clipped()
+                    } else {
+                        Image(systemName: "sparkles").font(.subheadline)
                     }
-                }.clipShape(RoundedRectangle(cornerRadius: 12))
+                }.frame(width: 36, height: 36).clipShape(RoundedRectangle(cornerRadius: 9))
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(String((ad?.title ?? "合作推广").prefix(40))).font(.subheadline.weight(.medium)).lineLimit(1)
+                        Text("广告").font(.caption2).foregroundStyle(.secondary)
+                            .padding(.horizontal, 4).padding(.vertical, 2)
+                            .background(Color.secondary.opacity(0.10), in: Capsule())
+                    }
+                    Text(String((ad?.subtitle ?? "点击查看合作推广页面").prefix(80)))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Text(String((ad?.buttonTitle ?? "查看").prefix(8))).font(.caption.weight(.medium)).lineLimit(1)
+                Image(systemName: "arrow.up.right").font(.caption2.weight(.semibold))
             }
-            Text(String((ad?.title ?? "合作推广").prefix(120))).font(.title3.weight(.semibold))
-            Text(String((ad?.subtitle ?? "广告链接暂未配置").prefix(240))).font(.subheadline).foregroundStyle(.secondary)
-            Button {
-                guard ad?.destination != nil else { return }
-                confirmExternal = true
-            } label: {
-                Label(String((ad?.buttonTitle ?? "查看详情").prefix(40)), systemImage: "arrow.up.right")
-                    .frame(maxWidth: .infinity)
-            }.buttonStyle(.borderedProminent).disabled(ad?.destination == nil)
-            if let host = ad?.destination?.host { Text(host).font(.caption).foregroundStyle(.secondary) }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            .contentShape(Rectangle())
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
         }
-        .padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
+        .buttonStyle(.plain)
+        .disabled(ad?.destination == nil)
+        .accessibilityHint("打开第三方广告网站")
         .confirmationDialog("即将打开第三方广告网站", isPresented: $confirmExternal, titleVisibility: .visible) {
             Button("继续访问") {
                 guard let url = ad?.destination else { return }
