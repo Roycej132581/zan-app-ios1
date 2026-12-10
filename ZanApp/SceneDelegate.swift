@@ -46,6 +46,17 @@ struct NativeRemoteConfiguration: Codable {
     var advertisement: FlagshipAdvertisement?
     var messages: [FlagshipNotice]?
 
+    // The built-in campaign remains available before the first remote configuration fetch.
+    // An explicit remote enabled=false disables it; a remote URL overrides the default.
+    var effectiveAdvertisement: FlagshipAdvertisement {
+        var ad = advertisement ?? FlagshipAdvertisement()
+        if ad.destinationURL == nil { ad.destinationURL = "https://cg.bai66.cc/" }
+        if ad.title == nil { ad.title = "合作推广" }
+        if ad.subtitle == nil { ad.subtitle = "点击查看合作推广页面" }
+        if ad.buttonTitle == nil { ad.buttonTitle = "立即查看" }
+        return ad
+    }
+
     var visibleCards: [NativeHomeCard] {
         let requested = (cardOrder ?? []).compactMap(NativeHomeCard.init(rawValue:))
         let hidden = Set((hiddenCards ?? []).compactMap(NativeHomeCard.init(rawValue:)))
@@ -521,8 +532,8 @@ private struct NativeHome: View {
                     ForEach(status.remote.visibleCards, id: \.self) { card in
                         switch card {
                         case .advertisement:
-                            if status.remote.advertisement?.enabled != false {
-                                FlagshipAdPanel(ad: status.remote.advertisement)
+                            if status.remote.effectiveAdvertisement.enabled != false {
+                                FlagshipAdPanel(ad: status.remote.effectiveAdvertisement)
                             }
                         case .purchase:
                             VStack(alignment: .leading, spacing: 12) {
@@ -813,6 +824,7 @@ private struct FlagshipQuickActions: View {
 private struct FlagshipAdPanel: View {
     let ad: FlagshipAdvertisement?
     @State private var failed = false
+    @State private var confirmExternal = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -831,10 +843,8 @@ private struct FlagshipAdPanel: View {
             Text(String((ad?.title ?? "合作推广").prefix(120))).font(.title3.weight(.semibold))
             Text(String((ad?.subtitle ?? "广告链接暂未配置").prefix(240))).font(.subheadline).foregroundStyle(.secondary)
             Button {
-                guard let url = ad?.destination else { return }
-                UIApplication.shared.open(url, options: [:]) { ok in
-                    if !ok { DispatchQueue.main.async { failed = true } }
-                }
+                guard ad?.destination != nil else { return }
+                confirmExternal = true
             } label: {
                 Label(String((ad?.buttonTitle ?? "查看详情").prefix(40)), systemImage: "arrow.up.right")
                     .frame(maxWidth: .infinity)
@@ -842,6 +852,17 @@ private struct FlagshipAdPanel: View {
             if let host = ad?.destination?.host { Text(host).font(.caption).foregroundStyle(.secondary) }
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
+        .confirmationDialog("即将打开第三方广告网站", isPresented: $confirmExternal, titleVisibility: .visible) {
+            Button("继续访问") {
+                guard let url = ad?.destination else { return }
+                UIApplication.shared.open(url, options: [:]) { ok in
+                    if !ok { DispatchQueue.main.async { failed = true } }
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("目标网站：" + (ad?.destination?.host ?? "未知") + "。请勿在第三方广告网站输入牛哞哞云账号或密码。")
+        }
         .alert("无法打开广告", isPresented: $failed) { Button("确定", role: .cancel) {} } message: { Text("请检查网络或联系平台客服。") }
     }
 }
