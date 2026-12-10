@@ -320,7 +320,13 @@ private struct WallpaperControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Button { picking = true } label: {
-                Label("自定义背景图片", systemImage: "photo.on.rectangle.angled")
+                HStack {
+                    Label("自定义背景图片", systemImage: "photo.on.rectangle.angled")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }.font(.body).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.borderless)
             if status.backgroundImage != nil {
                 Button {
@@ -405,8 +411,6 @@ private struct NativeHome: View {
                         Spacer()
                         Image(systemName: "cloud.sun.fill").font(.system(size: 38)).foregroundStyle(.blue)
                     }.padding(.top, 8)
-                    WallpaperControls(status: status)
-                        .padding(16).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
                     VStack(alignment: .leading, spacing: 12) {
                         Label("闲鱼购买专区", systemImage: "bag.fill").font(.headline)
                         Text("QQ等级加速代挂").font(.subheadline)
