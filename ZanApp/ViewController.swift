@@ -12,6 +12,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var webView: WKWebView!
     private var progressView: UIProgressView!
     private var lastPageURL: URL?
+    // A bounded recovery attempt only for a safe GET of the business homepage.
+    private var compatibilityMode = UserDefaults.standard.bool(forKey: "niu.web.compatibilityMode.v71")
+    private var attemptedHomeRecovery = false
+    private var isHomeGET = false
+    private var activeNavigation: WKNavigation?
+    private var navigationWatchdog: DispatchWorkItem?
+    private var blankProbe: DispatchWorkItem?
+    private var recoveryPanel: UIView?
+    private var recoveryMessage: UILabel?
     private var recoveringWebContent = false
     private var lastRecoveryAt = Date.distantPast
     private var lastExternalURL: URL?
@@ -48,9 +57,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         // 默认数据存储：Cookie / 缓存 / 本地存储都持久化，登录不丢失。
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        config.userContentController.addUserScript(WKUserScript(source: Self.loginAutofillScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        config.userContentController.addUserScript(WKUserScript(source: Self.glassScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        config.userContentController.addUserScript(WKUserScript(source: Self.businessEntryScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        configurePageScripts(config.userContentController)
         // 允许网页内播放视频等媒体；不强制用户手势。
         config.mediaTypesRequiringUserActionForPlayback = []
 
@@ -94,6 +101,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let menu = UIMenu(children: [
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
+            UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
+            UIAction(title: "恢复网页特效并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
             UIAction(title: "检查更新", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.checkUpdate(manual: true) },
             UIAction(title: "记住当前管理台入口", image: UIImage(systemName: "bookmark")) { [weak self] _ in self?.rememberBusinessEntry() },
             UIAction(title: "清除已记住的业务入口", image: UIImage(systemName: "bookmark.slash")) { [weak self] _ in self?.clearBusinessEntry() },
@@ -104,6 +113,137 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         configureGlassAppearance()
         webView.load(URLRequest(url: Self.homeURL))
         checkUpdate(manual: false)
+    }
+
+    private func configurePageScripts(_ controller: WKUserContentController) {
+        controller.removeAllUserScripts()
+        guard !compatibilityMode else { return }
+        for script in [Self.loginAutofillScript, Self.glassScript, Self.businessEntryScript] {
+            controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
+    }
+
+    private func cancelWebChecks() {
+        navigationWatchdog?.cancel()
+        navigationWatchdog = nil
+        blankProbe?.cancel()
+        blankProbe = nil
+    }
+
+    private func openCompatibilityHome() {
+        switchWebMode(compatible: true, persist: true)
+    }
+
+    private func restoreStyledHome() {
+        attemptedHomeRecovery = false
+        switchWebMode(compatible: false, persist: true)
+    }
+
+    private func switchWebMode(compatible: Bool, persist: Bool) {
+        cancelWebChecks()
+        compatibilityMode = compatible
+        if persist {
+            UserDefaults.standard.set(compatible, forKey: "niu.web.compatibilityMode.v71")
+        }
+        configurePageScripts(webView.configuration.userContentController)
+        recoveryPanel?.removeFromSuperview()
+        recoveryPanel = nil
+        recoveryMessage = nil
+        activeNavigation = nil
+        webView.stopLoading()
+        // Only navigate to a known GET endpoint; never replay a form or payment.
+        webView.load(URLRequest(url: Self.homeURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
+    }
+
+    private func recoverHomeOrShowMessage(_ message: String) {
+        guard isHomeGET else {
+            showRecoveryPanel(message)
+            return
+        }
+        if !attemptedHomeRecovery && !compatibilityMode {
+            attemptedHomeRecovery = true
+            switchWebMode(compatible: true, persist: false)
+        } else {
+            cancelWebChecks()
+            showRecoveryPanel(message)
+        }
+    }
+
+    private func showRecoveryPanel(_ message: String) {
+        if let label = recoveryMessage {
+            label.text = message
+            return
+        }
+        let panel = UIView()
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        panel.backgroundColor = .secondarySystemBackground
+        panel.layer.cornerRadius = 18
+        let label = UILabel()
+        label.text = message
+        label.textColor = .label
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        let retry = UIButton(type: .system)
+        retry.setTitle("兼容模式打开首页", for: .normal)
+        retry.addTarget(self, action: #selector(retryCompatibilityHome), for: .touchUpInside)
+        let dismiss = UIButton(type: .system)
+        dismiss.setTitle("关闭提示", for: .normal)
+        dismiss.addTarget(self, action: #selector(dismissRecoveryPanel), for: .touchUpInside)
+        let stack = UIStackView(arrangedSubviews: [label, retry, dismiss])
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        panel.addSubview(stack)
+        view.addSubview(panel)
+        NSLayoutConstraint.activate([
+            panel.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            panel.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
+            panel.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
+            stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 18),
+            stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -18),
+            stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -16)
+        ])
+        recoveryPanel = panel
+        recoveryMessage = label
+    }
+
+    @objc private func retryCompatibilityHome() {
+        openCompatibilityHome()
+    }
+
+    @objc private func dismissRecoveryPanel() {
+        recoveryPanel?.removeFromSuperview()
+        recoveryPanel = nil
+        recoveryMessage = nil
+    }
+
+    private func scheduleBlankProbe(for navigation: WKNavigation?) {
+        blankProbe?.cancel()
+        guard isHomeGET, webView.url == Self.homeURL else { return }
+        let probe = DispatchWorkItem { [weak self] in
+            guard let self = self, self.activeNavigation === navigation,
+                  self.isHomeGET, self.webView.url == Self.homeURL, !self.webView.isLoading else { return }
+            // DOM heuristic, not pixel detection: allow delayed SPA rendering.
+            self.webView.evaluateJavaScript(#"""
+                (() => {
+                    if (document.readyState !== 'complete' || !document.body) return false;
+                    if ((document.body.innerText || '').trim().length > 0) return false;
+                    const elements = document.querySelectorAll('img,svg,canvas,video,iframe,input,button,select,textarea,[role="button"]');
+                    return !Array.from(elements).some(e => {
+                        const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+                        return r.width > 4 && r.height > 4 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0;
+                    });
+                })()
+                """#) { [weak self] value, _ in
+                guard let self = self, self.activeNavigation === navigation,
+                      self.isHomeGET, self.webView.url == Self.homeURL, !self.webView.isLoading,
+                      value as? Bool == true else { return }
+                self.recoverHomeOrShowMessage("业务首页没有显示内容，请使用兼容模式重试。")
+            }
+        }
+        blankProbe = probe
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: probe)
     }
 
     // The business controller lives in its own full-screen navigation stack.
@@ -258,13 +398,19 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     """#
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        cancelWebChecks()
+        if isHomeGET && webView.url == Self.homeURL {
+            recoverHomeOrShowMessage("网页进程异常退出，请使用兼容模式重试。")
+            return
+        }
         guard !recoveringWebContent, Date().timeIntervalSince(lastRecoveryAt) >= 15 else {
             recoveringWebContent = false
             showLoadError(NSError(domain: "NiuWeb", code: 1, userInfo: [NSLocalizedDescriptionKey: "网页进程多次退出，请手动重试。"])); return
         }
         recoveringWebContent = true
         lastRecoveryAt = Date()
-        webView.load(URLRequest(url: lastPageURL ?? Self.homeURL))
+        // Return to the known homepage instead of replaying a potentially transactional URL.
+        webView.load(URLRequest(url: Self.homeURL))
     }
 
     private func configureGlassAppearance() {
@@ -282,6 +428,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
 
     deinit {
+        navigationWatchdog?.cancel()
+        blankProbe?.cancel()
         guard webView != nil else { return }
         webView.removeObserver(self, forKeyPath: #keyPath(WKWebView.estimatedProgress))
         webView.removeObserver(self, forKeyPath: #keyPath(WKWebView.canGoBack))
@@ -311,6 +459,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     @objc private func goBack() { webView.goBack() }
     @objc private func goForward() { webView.goForward() }
     @objc private func reloadPage() {
+        dismissRecoveryPanel()
         recoveringWebContent = false
         lastRecoveryAt = .distantPast
         if webView.url == nil { webView.load(URLRequest(url: lastPageURL ?? Self.homeURL)) }
@@ -332,6 +481,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
 
     private func applyGlassTheme() {
+        guard !compatibilityMode else { return }
         webView.evaluateJavaScript(Self.glassScript, completionHandler: nil)
         applyRemoteStyle()
     }
@@ -431,7 +581,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var ipaDownload: IPAUpdateDownload?
 
     private func applyRemoteStyle() {
-        guard webView.url?.scheme == "https", webView.url?.host == Self.homeURL.host,
+        guard !compatibilityMode, webView.url?.scheme == "https", webView.url?.host == Self.homeURL.host,
               let css = remoteCSS else { return }
         webView.callAsyncJavaScript("""
             var style = document.getElementById('niu-remote-style');
@@ -593,7 +743,25 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     // MARK: - WKNavigationDelegate
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        cancelWebChecks()
+        dismissRecoveryPanel()
+        activeNavigation = navigation
+        guard isHomeGET else { return }
+        let watchdog = DispatchWorkItem { [weak self] in
+            guard let self = self, self.activeNavigation === navigation, self.isHomeGET,
+                  self.webView.isLoading else { return }
+            if let url = self.webView.url, url != Self.homeURL { return }
+            self.recoverHomeOrShowMessage("业务首页加载超时，请使用兼容模式重试。")
+        }
+        navigationWatchdog = watchdog
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: watchdog)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard activeNavigation === navigation else { return }
+        navigationWatchdog?.cancel()
+        navigationWatchdog = nil
         recoveringWebContent = false
         progressView.isHidden = true
         webView.scrollView.refreshControl?.endRefreshing()
@@ -604,6 +772,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         updateNavigationButtons()
         applyGlassTheme()
+        scheduleBlankProbe(for: navigation)
         // 页面标题同步到导航栏（网站有标题时）
         if let pageTitle = webView.title, !pageTitle.isEmpty {
             title = (pageTitle.contains("加载中") ? "牛哞哞云" : pageTitle)
@@ -618,6 +787,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         guard let url = navigationAction.request.url else {
             decisionHandler(.cancel)
             return
+        }
+        if navigationAction.targetFrame?.isMainFrame == true {
+            isHomeGET = (navigationAction.request.httpMethod ?? "GET").uppercased() == "GET" && url == Self.homeURL
+            if !isHomeGET { cancelWebChecks() }
         }
         let scheme = url.scheme?.lowercased() ?? ""
         let external = ["tel", "mailto", "mqq", "weixin", "alipay", "alipays", "alipayqr"]
@@ -683,11 +856,25 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
     ) {
-        showLoadError(error)
+        handleNavigationFailure(navigation, error: error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        showLoadError(error)
+        handleNavigationFailure(navigation, error: error)
+    }
+
+    private func handleNavigationFailure(_ navigation: WKNavigation?, error: Error) {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
+        guard activeNavigation === navigation else { return }
+        cancelWebChecks()
+        if isHomeGET && (webView.url == nil || webView.url == Self.homeURL) {
+            progressView.isHidden = true
+            webView.scrollView.refreshControl?.endRefreshing()
+            recoverHomeOrShowMessage("业务首页加载失败，请检查网络或使用兼容模式。")
+        } else {
+            showLoadError(error)
+        }
     }
 
     private func showLoadError(_ error: Error) {
