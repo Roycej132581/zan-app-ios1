@@ -17,13 +17,13 @@ jobs:
         run: |
           set -euo pipefail
           for app in /Applications/Xcode_26*.app /Applications/Xcode.app; do
-            if [ -d "$app/Contents/Developer" ] && DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version | grep -q '^Xcode 26'; then
+            if [ -d "$app/Contents/Developer" ] && DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version | grep '^Xcode 26'; then
               sudo xcode-select -s "$app/Contents/Developer"
               break
             fi
           done
           xcodebuild -version
-          xcodebuild -version | grep -q '^Xcode 26'
+          xcodebuild -version | grep '^Xcode 26'
           xcodebuild -showsdks
       - name: Build iPhone app
         run: |
