@@ -75,12 +75,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let menu = UIMenu(children: [
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
+            UIAction(title: "检查更新", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.checkUpdate(manual: true) },
             UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.sharePage() }
         ])
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: menu)
         updateNavigationButtons()
         configureGlassAppearance()
         webView.load(URLRequest(url: Self.homeURL))
+        checkUpdate(manual: false)
     }
 
     private func configureGlassAppearance() {
@@ -144,6 +146,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private func applyGlassTheme() {
         webView.evaluateJavaScript(Self.glassScript, completionHandler: nil)
+        applyRemoteStyle()
     }
 
     private static let glassScript = #"""
@@ -219,6 +222,79 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       scan();
     })();
     """#
+
+
+    private struct UpdateFeed: Decodable {
+        let build: Int
+        let version: String
+        let notes: String
+        let manifest: String?
+        let css: String?
+    }
+    private let updateFeedURL = URL(string: "https://zan.78dgw.cn/app-updates/v5.json")!
+    private var remoteCSS: String?
+    private var checkingUpdate = false
+
+    private func applyRemoteStyle() {
+        guard webView.url?.scheme == "https", webView.url?.host == Self.homeURL.host,
+              let css = remoteCSS else { return }
+        webView.callAsyncJavaScript("""
+            let style = document.getElementById('niu-remote-style');
+            if (!style) { style = document.createElement('style'); style.id = 'niu-remote-style'; document.head.appendChild(style); }
+            style.textContent = css;
+            """, arguments: ["css": css], in: nil, in: .page, completionHandler: nil)
+    }
+
+    private func checkUpdate(manual: Bool) {
+        guard !checkingUpdate else { return }
+        checkingUpdate = true
+        var request = URLRequest(url: updateFeedURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.checkingUpdate = false
+                guard error == nil, let http = response as? HTTPURLResponse,
+                      http.statusCode == 200, http.url?.host == self.updateFeedURL.host,
+                      http.url?.scheme == "https", let data = data, data.count <= 262144,
+                      let feed = try? JSONDecoder().decode(UpdateFeed.self, from: data) else {
+                    if manual { self.updateMessage("暂时无法获取更新", "请稍后重试。") }
+                    return
+                }
+                if let css = feed.css, css.utf8.count <= 131072 {
+                    self.remoteCSS = css
+                    self.applyRemoteStyle()
+                }
+                guard feed.build > 500 else {
+                    if manual { self.updateMessage("已是最新版本", "当前版本 V5.0") }
+                    return
+                }
+                guard let manifest = feed.manifest, let url = URL(string: manifest),
+                      url.scheme == "https", url.host == self.updateFeedURL.host else {
+                    if manual { self.updateMessage("发现新版本 " + feed.version, "安装包尚未发布。") }
+                    return
+                }
+                guard self.presentedViewController == nil else { return }
+                let alert = UIAlertController(title: "发现新版本 " + feed.version, message: feed.notes, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "稍后更新", style: .cancel))
+                alert.addAction(UIAlertAction(title: "立即更新", style: .default) { _ in
+                    var components = URLComponents()
+                    components.scheme = "itms-services"
+                    components.host = ""
+                    components.queryItems = [URLQueryItem(name: "action", value: "download-manifest"), URLQueryItem(name: "url", value: url.absoluteString)]
+                    if let installURL = components.url { UIApplication.shared.open(installURL) }
+                })
+                self.present(alert, animated: true)
+            }
+        }.resume()
+    }
+
+    private func updateMessage(_ title: String, _ message: String) {
+        guard presentedViewController == nil else { return }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "确定", style: .default))
+        present(alert, animated: true)
+    }
 
     // MARK: - WKNavigationDelegate
 
