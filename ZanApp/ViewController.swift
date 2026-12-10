@@ -13,6 +13,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var progressView: UIProgressView!
     private var lastPageURL: URL?
     private var hasStartedBusiness = false
+    private let diagnosticsKey = "niu.web.diagnostics.v73"
+    private let migrationKey = "niu.web.migration.v73"
+    // Disable remote CSS by default in this comparison build. Native remote configuration is unaffected.
+    private var remoteStyleEnabled = UserDefaults.standard.bool(forKey: "niu.web.remoteStyleEnabled.v73")
     // A bounded recovery attempt only for a safe GET of the business homepage.
     private var compatibilityMode = UserDefaults.standard.bool(forKey: "niu.web.compatibilityMode.v71")
     private var attemptedHomeRecovery = false
@@ -56,6 +60,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     override func loadView() {
         // 默认数据存储：Cookie / 缓存 / 本地存储都持久化，登录不丢失。
+        migrateLegacyWebSettings()
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         configurePageScripts(config.userContentController)
@@ -99,34 +104,100 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
         navigationController?.isToolbarHidden = true
         navigationItem.leftBarButtonItems = [nativeHomeButton, backButton]
-        let menu = UIMenu(children: [
-            UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
-            UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
-            UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
-            UIAction(title: "恢复网页特效并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
-            UIAction(title: "检查更新", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.checkUpdate(manual: true) },
-            UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.sharePage() }
-        ])
-        navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: menu)
+        configureBusinessMenu()
         updateNavigationButtons()
         configureGlassAppearance()
         // Metadata checks may run before presentation, but website navigation must not.
         checkUpdate(manual: false)
     }
 
+    private func configureBusinessMenu() {
+        let menu = UIMenu(children: [
+            UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
+            UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
+            UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
+            UIAction(title: "恢复网页特效并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
+            UIAction(title: remoteStyleEnabled ? "关闭远程网页样式" : "启用远程网页样式", image: UIImage(systemName: "paintbrush")) { [weak self] _ in self?.toggleRemoteWebStyle() },
+            UIAction(title: "白屏诊断报告", image: UIImage(systemName: "stethoscope")) { [weak self] _ in self?.showWebDiagnostics() },
+            UIAction(title: "检查更新", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.checkUpdate(manual: true) },
+            UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.sharePage() }
+        ])
+        navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: menu)
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         guard !hasStartedBusiness else { return }
         hasStartedBusiness = true
-        webView.load(URLRequest(url: Self.homeURL))
+        recordWebEvent("visible_initial_load")
+        webView.load(URLRequest(url: Self.homeURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
     }
 
     private func configurePageScripts(_ controller: WKUserContentController) {
         controller.removeAllUserScripts()
+        controller.addUserScript(WKUserScript(source: Self.legacyRouteCleanup, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         guard !compatibilityMode else { return }
         for script in [Self.loginAutofillScript, Self.glassScript] {
             controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
+    }
+
+    // Remove only settings owned by this app; never clear cookies or general web storage.
+    private func migrateLegacyWebSettings() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: migrationKey) else { return }
+        let hadOldCSS = defaults.object(forKey: "niu.remoteCSS.v5") != nil
+        defaults.removeObject(forKey: "niu.remoteCSS.v5")
+        defaults.set(true, forKey: migrationKey)
+        recordWebEvent(hadOldCSS ? "migration_old_css_removed" : "migration_no_old_css")
+    }
+
+    private static let legacyRouteCleanup = #"""
+    (() => {
+        if (location.origin !== 'https://zan.78dgw.cn') return;
+        try { localStorage.removeItem('niu.app.businessEntry.v64'); } catch (_) {}
+        try { sessionStorage.removeItem('niu.app.businessEntryAttempt.v64'); } catch (_) {}
+    })();
+    """#
+
+    private func recordWebEvent(_ event: String) {
+        let defaults = UserDefaults.standard
+        var events = defaults.stringArray(forKey: diagnosticsKey) ?? []
+        events.append(ISO8601DateFormatter().string(from: Date()) + " " + event)
+        defaults.set(Array(events.suffix(30)), forKey: diagnosticsKey)
+    }
+
+    private func showWebDiagnostics() {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+        let mode = compatibilityMode ? "compatibility" : "styled"
+        let css = remoteStyleEnabled ? "on" : "off"
+        let events = UserDefaults.standard.stringArray(forKey: diagnosticsKey) ?? []
+        let report = (["NIUNIU Web Diagnostics", "App " + version + " (" + build + ")", "iOS " + UIDevice.current.systemVersion, "mode=" + mode + " remoteCSS=" + css] + events).joined(separator: "\n")
+        let alert = UIAlertController(title: "白屏诊断报告", message: report, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "复制诊断报告", style: .default) { _ in
+            UIPasteboard.general.string = report
+        })
+        alert.addAction(UIAlertAction(title: "清除诊断记录", style: .destructive) { [weak self] _ in
+            guard let self = self else { return }
+            UserDefaults.standard.removeObject(forKey: self.diagnosticsKey)
+        })
+        alert.addAction(UIAlertAction(title: "关闭", style: .cancel))
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
+        present(alert, animated: true)
+    }
+
+    private func toggleRemoteWebStyle() {
+        remoteStyleEnabled.toggle()
+        UserDefaults.standard.set(remoteStyleEnabled, forKey: "niu.web.remoteStyleEnabled.v73")
+        if !remoteStyleEnabled {
+            remoteCSS = nil
+            UserDefaults.standard.removeObject(forKey: "niu.remoteCSS.v5")
+        }
+        configureBusinessMenu()
+        recordWebEvent(remoteStyleEnabled ? "remote_css_enabled" : "remote_css_disabled")
+        switchWebMode(compatible: compatibilityMode, persist: false)
+        if remoteStyleEnabled { checkUpdate(manual: false) }
     }
 
     private func cancelWebChecks() {
@@ -148,6 +219,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private func switchWebMode(compatible: Bool, persist: Bool) {
         cancelWebChecks()
         compatibilityMode = compatible
+        recordWebEvent(compatible ? "compatibility_reload" : "styled_reload")
         if persist {
             UserDefaults.standard.set(compatible, forKey: "niu.web.compatibilityMode.v71")
         }
@@ -162,6 +234,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
 
     private func recoverHomeOrShowMessage(_ message: String) {
+        recordWebEvent("home_recovery_requested")
         guard isHomeGET else {
             showRecoveryPanel(message)
             return
@@ -245,6 +318,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 guard let self = self, self.activeNavigation === navigation,
                       self.isHomeGET, self.webView.url == Self.homeURL, !self.webView.isLoading,
                       value as? Bool == true else { return }
+                self.recordWebEvent("empty_dom_detected")
                 self.recoverHomeOrShowMessage("业务首页没有显示内容，请使用兼容模式重试。")
             }
         }
@@ -281,18 +355,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         cancelWebChecks()
+        recordWebEvent("web_content_process_terminated")
         if isHomeGET && webView.url == Self.homeURL {
             recoverHomeOrShowMessage("网页进程异常退出，请使用兼容模式重试。")
             return
         }
-        guard !recoveringWebContent, Date().timeIntervalSince(lastRecoveryAt) >= 15 else {
-            recoveringWebContent = false
-            showLoadError(NSError(domain: "NiuWeb", code: 1, userInfo: [NSLocalizedDescriptionKey: "网页进程多次退出，请手动重试。"])); return
-        }
-        recoveringWebContent = true
-        lastRecoveryAt = Date()
-        // Return to the known homepage instead of replaying a potentially transactional URL.
-        webView.load(URLRequest(url: Self.homeURL))
+        // Do not automatically leave an unknown or potentially transactional page.
+        progressView.isHidden = true
+        webView.scrollView.refreshControl?.endRefreshing()
+        showRecoveryPanel("网页进程异常退出。如正在支付，请先核实订单状态，再手动返回首页。")
     }
 
     private func configureGlassAppearance() {
@@ -463,7 +534,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var ipaDownload: IPAUpdateDownload?
 
     private func applyRemoteStyle() {
-        guard !compatibilityMode, webView.url?.scheme == "https", webView.url?.host == Self.homeURL.host,
+        guard remoteStyleEnabled, !compatibilityMode, webView.url?.scheme == "https", webView.url?.host == Self.homeURL.host,
               let css = remoteCSS else { return }
         webView.callAsyncJavaScript("""
             var style = document.getElementById('niu-remote-style');
@@ -507,7 +578,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         }
                     }
                 }
-                if let css = feed.css, css.utf8.count <= 131072 {
+                if self.remoteStyleEnabled, let css = feed.css, css.utf8.count <= 131072 {
                     self.remoteCSS = css
                     UserDefaults.standard.set(css, forKey: "niu.remoteCSS.v5")
                     self.applyRemoteStyle()
@@ -629,11 +700,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         cancelWebChecks()
         dismissRecoveryPanel()
         activeNavigation = navigation
+        recordWebEvent(isHomeGET ? "home_navigation_started" : "other_navigation_started")
         guard isHomeGET else { return }
         let watchdog = DispatchWorkItem { [weak self] in
             guard let self = self, self.activeNavigation === navigation, self.isHomeGET,
                   self.webView.isLoading else { return }
             if let url = self.webView.url, url != Self.homeURL { return }
+            self.recordWebEvent("home_navigation_timeout")
             self.recoverHomeOrShowMessage("业务首页加载超时，请使用兼容模式重试。")
         }
         navigationWatchdog = watchdog
@@ -642,6 +715,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard activeNavigation === navigation else { return }
+        recordWebEvent(isHomeGET ? "home_navigation_finished" : "other_navigation_finished")
         navigationWatchdog?.cancel()
         navigationWatchdog = nil
         recoveringWebContent = false
@@ -749,6 +823,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
         guard activeNavigation === navigation else { return }
+        let category = nsError.domain == NSURLErrorDomain ? "network" : (nsError.domain == WKErrorDomain ? "webkit" : "other")
+        recordWebEvent("navigation_failed_" + category + "_" + String(nsError.code))
         cancelWebChecks()
         if isHomeGET && (webView.url == nil || webView.url == Self.homeURL) {
             progressView.isHidden = true
