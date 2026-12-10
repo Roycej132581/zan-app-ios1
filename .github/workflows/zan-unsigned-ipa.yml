@@ -1,0 +1,32 @@
+name: ZanApp unsigned IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/zan-unsigned-ipa.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build iPhone app
+        run: |
+          set -euo pipefail
+          xcodebuild -project ZanApp.xcodeproj -scheme ZanApp -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/zan-build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          app="$RUNNER_TEMP/zan-build/Build/Products/Release-iphoneos/ZanApp.app"
+          test -f "$app/ZanApp"
+          plutil -lint "$app/Info.plist"
+          mkdir -p "$RUNNER_TEMP/zan-package/Payload" dist
+          cp -R "$app" "$RUNNER_TEMP/zan-package/Payload/"
+          (cd "$RUNNER_TEMP/zan-package" && ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/dist/ZanApp-unsigned.ipa")
+          unzip -tq dist/ZanApp-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZanApp-unsigned-ipa
+          path: dist/ZanApp-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
