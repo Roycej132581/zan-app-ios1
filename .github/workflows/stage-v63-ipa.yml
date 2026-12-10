@@ -1,0 +1,64 @@
+name: Stage V6.3 IPA for download
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/stage-v63-ipa.yml'
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: stage-v63-ipa
+  cancel-in-progress: false
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download verified build artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/v63"
+          gh run download 48502487726 --repo "$GITHUB_REPOSITORY" --name ZanApp-V6.3-Native-unsigned-ipa --dir "$RUNNER_TEMP/v63"
+          python3 - "$RUNNER_TEMP/v63/ZanApp-V6.3-Native.ipa" <<'PY'
+          import sys, zipfile, plistlib
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.testzip() is None
+              p = plistlib.loads(z.read('Payload/ZanApp.app/Info.plist'))
+              assert p['CFBundleShortVersionString'] == '6.3'
+              assert str(p['CFBundleVersion']) == '630'
+              assert p['CFBundleIdentifier'] == 'cn.78dgw.zan'
+              assert 'Payload/ZanApp.app/ZanApp' in z.namelist()
+          PY
+      - name: Stage unsigned IPA without changing release feed
+        run: |
+          set -euo pipefail
+          mkdir -p app-updates/ipa
+          cp "$RUNNER_TEMP/v63/ZanApp-V6.3-Native.ipa" app-updates/ipa/
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add app-updates/ipa/ZanApp-V6.3-Native.ipa
+          if ! git diff --cached --quiet; then
+            git commit -m 'Stage verified V6.3 unsigned IPA (no update announcement)'
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
+      - name: Verify live HTTPS download
+        run: |
+          set -euo pipefail
+          expected="$(sha256sum app-updates/ipa/ZanApp-V6.3-Native.ipa | cut -d' ' -f1)"
+          for attempt in $(seq 1 12); do
+            if curl --fail --silent --show-error --proto '=https' --max-time 15 'https://update.qqniu.cn/ipa/ZanApp-V6.3-Native.ipa' -o "$RUNNER_TEMP/live.ipa" && [ "$(sha256sum "$RUNNER_TEMP/live.ipa" | cut -d' ' -f1)" = "$expected" ]; then
+              echo "Verified live unsigned IPA: $expected"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Live asset not verified; release feed remains unchanged."
+          exit 1
