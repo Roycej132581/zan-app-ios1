@@ -12,6 +12,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var progressView: UIProgressView!
     private var lastPageURL: URL?
     private var recoveringWebContent = false
+    private var lastExternalURL: URL?
+    private var lastExternalOpenAt = Date.distantPast
     var updatePresenter: (() -> UIViewController?)?
     var onUpdateFeed: ((String, String?) -> Void)?
 
@@ -382,17 +384,30 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             host == Self.homeURL.host ||
             host == "alipay.com" || host.hasSuffix(".alipay.com") ||
             host == "alipay.com.cn" || host.hasSuffix(".alipay.com.cn") ||
-            host == "tenpay.com" || host.hasSuffix(".tenpay.com"))
+            host == "tenpay.com" || host.hasSuffix(".tenpay.com") ||
+            host == "weixin.qq.com" || host.hasSuffix(".weixin.qq.com") ||
+            host == "wechatpay.com.cn" || host.hasSuffix(".wechatpay.com.cn"))
         guard trusted else {
             updateMessage("无法打开外部应用", "请从网站业务页面重新发起操作。")
             return
         }
+        // Avoid duplicate launches if WebKit delivers both popup and navigation callbacks.
+        let now = Date()
+        if lastExternalURL == url && now.timeIntervalSince(lastExternalOpenAt) < 1.0 { return }
+        lastExternalURL = url
+        lastExternalOpenAt = now
+        // Pass the original URL unchanged. Do not rewrite merchant payment parameters.
         UIApplication.shared.open(url, options: [:]) { [weak self] opened in
             guard !opened else { return }
             DispatchQueue.main.async {
-                let payment = ["alipay", "alipays", "alipayqr"].contains(url.scheme?.lowercased() ?? "")
-                self?.updateMessage(payment ? "无法打开支付宝" : "无法打开外部应用",
-                    payment ? "请确认已安装支付宝，或使用订单页面的二维码付款。请勿重复创建订单。" : "请确认已安装对应应用。")
+                let scheme = url.scheme?.lowercased() ?? ""
+                if scheme == "weixin" {
+                    self?.updateMessage("无法打开微信", "请确认已安装微信，或返回原订单使用网站提供的支付方式。请勿重复创建订单。")
+                } else if ["alipay", "alipays", "alipayqr"].contains(scheme) {
+                    self?.updateMessage("无法打开支付宝", "请确认已安装支付宝，或使用订单页面的二维码付款。请勿重复创建订单。")
+                } else {
+                    self?.updateMessage("无法打开外部应用", "请确认已安装对应应用。")
+                }
             }
         }
     }
