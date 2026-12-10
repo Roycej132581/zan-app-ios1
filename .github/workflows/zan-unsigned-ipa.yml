@@ -1,8 +1,8 @@
-name: ZanApp Liquid Glass V5.0-LoginRecovery IPA
+name: ZanApp V6.0 Native Hybrid IPA
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [v6-native]
     paths:
       - '.github/workflows/zan-unsigned-ipa.yml'
       - 'ZanApp/**'
@@ -36,11 +36,11 @@ jobs:
           plutil -lint "$app/Info.plist"
           mkdir -p "$RUNNER_TEMP/zan-package/Payload" dist
           cp -R "$app" "$RUNNER_TEMP/zan-package/Payload/"
-          (cd "$RUNNER_TEMP/zan-package" && ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/dist/ZanApp-unsigned.ipa")
+          (cd "$RUNNER_TEMP/zan-package" && ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/dist/ZanApp-V6.0-Native.ipa")
           unzip -tq dist/ZanApp-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: ZanApp-V5.0-LoginRecovery-unsigned-ipa
+          name: ZanApp-V6.0-Native-unsigned-ipa
           path: dist/ZanApp-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
