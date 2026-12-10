@@ -320,8 +320,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     UserDefaults.standard.set(css, forKey: "niu.remoteCSS.v5")
                     self.applyRemoteStyle()
                 }
-                let currentBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 600
-                let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.0"
+                let currentBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 610
+                let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.1"
                 let notes = feed.notes.trimmingCharacters(in: .whitespacesAndNewlines)
                 let displayNotes = notes.isEmpty ? "暂无详细更新说明。" : notes
                 guard feed.build > currentBuild else {
