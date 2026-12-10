@@ -278,7 +278,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let build: Int
         let version: String
         let notes: String
-        let manifest: String?
+        let downloadURL: String?
         let css: String?
         let announcement: String?
         let purchaseURL: String?
@@ -287,6 +287,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var remoteCSS: String? = UserDefaults.standard.string(forKey: "niu.remoteCSS.v5")
     private var checkingUpdate = false
     private var lastAutomaticUpdateBuild: Int?
+    private var ipaDownload: IPAUpdateDownload?
 
     private func applyRemoteStyle() {
         guard webView.url?.scheme == "https", webView.url?.host == Self.homeURL.host,
@@ -299,7 +300,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
 
     func checkUpdate(manual: Bool) {
-        guard !checkingUpdate else { return }
+        guard !checkingUpdate, ipaDownload == nil else { return }
         checkingUpdate = true
         var request = URLRequest(url: updateFeedURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -320,8 +321,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     UserDefaults.standard.set(css, forKey: "niu.remoteCSS.v5")
                     self.applyRemoteStyle()
                 }
-                let currentBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 610
-                let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.1"
+                let currentBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 620
+                let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.2"
                 let notes = feed.notes.trimmingCharacters(in: .whitespacesAndNewlines)
                 let displayNotes = notes.isEmpty ? "暂无详细更新说明。" : notes
                 guard feed.build > currentBuild else {
@@ -333,24 +334,31 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 }
                 if !manual && self.lastAutomaticUpdateBuild == feed.build { return }
                 guard let presenter = self.activeUpdatePresenter(), presenter.presentedViewController == nil else { return }
-                let installURL: URL? = {
-                    guard let manifest = feed.manifest, let url = URL(string: manifest),
+                let downloadURL: URL? = {
+                    guard let raw = feed.downloadURL, let url = URL(string: raw),
                           url.scheme == "https", url.host == self.updateFeedURL.host,
-                          url.user == nil, url.password == nil else { return nil }
+                          url.user == nil, url.password == nil,
+                          url.pathExtension.lowercased() == "ipa" else { return nil }
                     return url
                 }()
-                let availability = installURL == nil ? "\n\n安装包尚未开放，请等待正式安装通知。" : ""
+                let availability = downloadURL == nil ? "\n\nIPA 下载暂未开放。" : "\n\n下载完成后请使用自己的签名工具签名安装。"
                 let message = "当前版本 V" + currentVersion + "\n最新版本 V" + feed.version
                     + "\n\n本次更新内容：\n" + displayNotes + availability
                 let alert = UIAlertController(title: "发现新版本 V" + feed.version, message: message, preferredStyle: .alert)
-                if let url = installURL {
+                if let url = downloadURL {
                     alert.addAction(UIAlertAction(title: "稍后更新", style: .cancel))
-                    alert.addAction(UIAlertAction(title: "立即更新", style: .default) { _ in
-                        var components = URLComponents()
-                        components.scheme = "itms-services"
-                        components.host = ""
-                        components.queryItems = [URLQueryItem(name: "action", value: "download-manifest"), URLQueryItem(name: "url", value: url.absoluteString)]
-                        if let installURL = components.url { UIApplication.shared.open(installURL) }
+                    alert.addAction(UIAlertAction(title: "立即下载 IPA", style: .default) { [weak self, weak presenter] _ in
+                        guard let self = self, let presenter = presenter else { return }
+                        // UIAlertAction automatically dismisses its alert. Wait for that transition.
+                        if let coordinator = alert.transitionCoordinator {
+                            coordinator.animate(alongsideTransition: nil) { _ in
+                                self.startIPADownload(url, build: feed.build, presenter: presenter)
+                            }
+                        } else {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                                self.startIPADownload(url, build: feed.build, presenter: presenter)
+                            }
+                        }
                     })
                 } else {
                     alert.addAction(UIAlertAction(title: "我知道了", style: .cancel))
@@ -359,6 +367,51 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 presenter.present(alert, animated: true)
             }
         }.resume()
+    }
+
+    private func startIPADownload(_ url: URL, build: Int, presenter: UIViewController) {
+        guard ipaDownload == nil, presenter.viewIfLoaded?.window != nil,
+              presenter.presentedViewController == nil else { return }
+        let dialog = UIAlertController(title: "正在下载 IPA", message: "正在连接…", preferredStyle: .alert)
+        let download = IPAUpdateDownload(url: url, build: build)
+        ipaDownload = download
+        dialog.addAction(UIAlertAction(title: "取消下载", style: .cancel) { [weak self, weak download] _ in
+            download?.cancel()
+            self?.ipaDownload = nil
+        })
+        download.onProgress = { [weak dialog] received, total in
+            guard let dialog = dialog else { return }
+            let mb = Double(received) / 1_048_576
+            if total > 0 {
+                let percent = min(100, Int(Double(received) / Double(total) * 100))
+                dialog.message = String(format: "%d%% · %.1f / %.1f MB", percent, mb, Double(total) / 1_048_576)
+            } else {
+                dialog.message = String(format: "已下载 %.1f MB", mb)
+            }
+        }
+        download.onFinish = { [weak self, weak presenter, weak dialog, weak download] result in
+            guard let self = self, let download = download, self.ipaDownload === download else { return }
+            self.ipaDownload = nil
+            let showResult = {
+                guard let presenter = presenter, presenter.viewIfLoaded?.window != nil,
+                      presenter.presentedViewController == nil else { return }
+                switch result {
+                case .success(let file):
+                    let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+                    sheet.popoverPresentationController?.sourceView = presenter.view
+                    sheet.popoverPresentationController?.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
+                    presenter.present(sheet, animated: true)
+                case .failure(let error):
+                    let failed = UIAlertController(title: "下载失败", message: error.localizedDescription, preferredStyle: .alert)
+                    failed.addAction(UIAlertAction(title: "确定", style: .default))
+                    presenter.present(failed, animated: true)
+                }
+            }
+            if let dialog = dialog, dialog.presentingViewController != nil {
+                dialog.dismiss(animated: true, completion: showResult)
+            } else { showResult() }
+        }
+        presenter.present(dialog, animated: true) { download.start() }
     }
 
     private func activeUpdatePresenter() -> UIViewController? {
@@ -483,5 +536,92 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         })
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         present(alert, animated: true)
+    }
+}
+
+
+// The IPA is downloaded to local storage, never opened in a browser or installed automatically.
+private final class IPAUpdateDownload: NSObject, URLSessionDownloadDelegate {
+    private let url: URL
+    private let build: Int
+    private var session: URLSession?
+    private var task: URLSessionDownloadTask?
+    var onProgress: ((Int64, Int64) -> Void)?
+    var onFinish: ((Result<URL, Error>) -> Void)?
+
+    init(url: URL, build: Int) {
+        self.url = url
+        self.build = build
+        super.init()
+    }
+
+    func start() {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 1800
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        self.session = session
+        let task = session.downloadTask(with: url)
+        self.task = task
+        task.resume()
+    }
+
+    func cancel() {
+        task?.cancel()
+        session?.invalidateAndCancel()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let target = request.url, target.scheme == "https", target.host == url.host,
+              target.user == nil, target.password == nil else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite: Int64) {
+        if totalBytesWritten > 500 * 1_048_576 || totalBytesExpectedToWrite > 500 * 1_048_576 {
+            downloadTask.cancel()
+            return
+        }
+        DispatchQueue.main.async { [weak self] in self?.onProgress?(totalBytesWritten, totalBytesExpectedToWrite) }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {
+        let result: Result<URL, Error>
+        do {
+            guard let response = downloadTask.response as? HTTPURLResponse,
+                  response.statusCode == 200, response.url?.scheme == "https", response.url?.host == url.host else {
+                throw NSError(domain: "IPAUpdate", code: 1, userInfo: [NSLocalizedDescriptionKey: "服务器未提供有效的 IPA 文件。"])
+            }
+            let handle = try FileHandle(forReadingFrom: location)
+            defer { try? handle.close() }
+            guard try handle.read(upToCount: 4) == Data([0x50, 0x4B, 0x03, 0x04]) else {
+                throw NSError(domain: "IPAUpdate", code: 2, userInfo: [NSLocalizedDescriptionKey: "下载内容不是有效的 IPA 压缩文件。"])
+            }
+            let fm = FileManager.default
+            let directory = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                .appendingPathComponent("IPAUpdates", isDirectory: true)
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: nil)
+            let file = directory.appendingPathComponent("ZanApp-\(build).ipa")
+            try fm.moveItem(at: location, to: file)
+            result = .success(file)
+        } catch { result = .failure(error) }
+        DispatchQueue.main.async { [weak self] in self?.onFinish?(result) }
+        session.finishTasksAndInvalidate()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error = error {
+            DispatchQueue.main.async { [weak self] in self?.onFinish?(.failure(error)) }
+            session.finishTasksAndInvalidate()
+        }
     }
 }
