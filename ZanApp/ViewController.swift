@@ -231,7 +231,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let manifest: String?
         let css: String?
     }
-    private let updateFeedURL = URL(string: "https://zan.78dgw.cn/app-updates/v5.json")!
+    private let updateFeedURL = URL(string: "https://update.qqniu.cn/v5.json")!
     private var remoteCSS: String?
     private var checkingUpdate = false
 
@@ -265,8 +265,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     self.remoteCSS = css
                     self.applyRemoteStyle()
                 }
-                guard feed.build > 500 else {
-                    if manual { self.updateMessage("已是最新版本", "当前版本 V5.0") }
+                let currentBuild = max(500, Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 500)
+                guard feed.build > currentBuild else {
+                    if manual { self.updateMessage("已是最新版本", "当前构建 " + String(currentBuild)) }
                     return
                 }
                 guard let manifest = feed.manifest, let url = URL(string: manifest),
