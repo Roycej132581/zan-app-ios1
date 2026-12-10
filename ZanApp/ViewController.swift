@@ -10,6 +10,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private var webView: WKWebView!
     private var progressView: UIProgressView!
+    private var lastPageURL: URL?
+    private var recoveringWebContent = false
 
     private lazy var backButton = UIBarButtonItem(
         image: UIImage(systemName: "chevron.left"),
@@ -32,6 +34,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         // 默认数据存储：Cookie / 缓存 / 本地存储都持久化，登录不丢失。
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        config.userContentController.addUserScript(WKUserScript(source: Self.loginAutofillScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         config.userContentController.addUserScript(WKUserScript(source: Self.glassScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         // 允许网页内播放视频等媒体；不强制用户手势。
         config.mediaTypesRequiringUserActionForPlayback = []
@@ -83,6 +86,35 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         configureGlassAppearance()
         webView.load(URLRequest(url: Self.homeURL))
         checkUpdate(manual: false)
+    }
+
+    // Enable system password autofill without reading or storing passwords.
+    private static let loginAutofillScript = #"""
+    (() => {
+      if (location.origin !== 'https://zan.78dgw.cn') return;
+      function scan() {
+        for (const p of document.querySelectorAll('input[type="password"]')) {
+          const form = p.closest('form') || p.parentElement?.parentElement;
+          if (!form || form.querySelectorAll('input[type="password"]').length !== 1) continue;
+          if (p.autocomplete === 'new-password' || /register|signup|reset|change/i.test(location.href)) continue;
+          if (!p.hasAttribute('autocomplete') || p.autocomplete === 'off') p.autocomplete = 'current-password';
+          const u = form.querySelector('input[autocomplete="username"],input[type="email"],input[name="username"],input[name="account"]');
+          if (u && (!u.hasAttribute('autocomplete') || u.autocomplete === 'off')) u.autocomplete = 'username';
+        }
+      }
+      scan();
+      new MutationObserver(scan).observe(document.documentElement,{childList:true,subtree:true});
+    })();
+    """#
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard !recoveringWebContent else { return }
+        recoveringWebContent = true
+        if let url = lastPageURL, url.scheme == "https", url.host == Self.homeURL.host {
+            webView.load(URLRequest(url: url))
+        } else {
+            webView.load(URLRequest(url: Self.homeURL))
+        }
     }
 
     private func configureGlassAppearance() {
@@ -232,7 +264,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let css: String?
     }
     private let updateFeedURL = URL(string: "https://update.qqniu.cn/v5.json")!
-    private var remoteCSS: String?
+    private var remoteCSS: String? = UserDefaults.standard.string(forKey: "niu.remoteCSS.v5")
     private var checkingUpdate = false
 
     private func applyRemoteStyle() {
@@ -263,6 +295,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 }
                 if let css = feed.css, css.utf8.count <= 131072 {
                     self.remoteCSS = css
+                    UserDefaults.standard.set(css, forKey: "niu.remoteCSS.v5")
                     self.applyRemoteStyle()
                 }
                 let currentBuild = max(500, Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 500)
@@ -300,6 +333,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        recoveringWebContent = false
+        if let url = webView.url, url.scheme == "https", url.host == Self.homeURL.host { lastPageURL = url }
         updateNavigationButtons()
         applyGlassTheme()
         // 页面标题同步到导航栏（网站有标题时）
