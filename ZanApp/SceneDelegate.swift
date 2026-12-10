@@ -18,7 +18,7 @@ final class NativeStatus: ObservableObject {
     }
 }
 
-class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+class SceneDelegate: UIResponder, UIWindowSceneDelegate, UITabBarControllerDelegate {
     var window: UIWindow?
     private var shield: UIWindow?
     private var needsUnlock = false
@@ -27,6 +27,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private let network = NWPathMonitor()
     private weak var tabs: UITabBarController?
     private weak var business: ViewController?
+    private var businessNavigation: UINavigationController?
+    private weak var businessShortcut: UIViewController?
     private let lockKey = "niu.native.appLock"
     private let themeKey = "niu.native.theme"
 
@@ -37,22 +39,25 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let tabs = UITabBarController()
         let web = ViewController()
         let businessNav = UINavigationController(rootViewController: web)
+        businessNav.modalPresentationStyle = .fullScreen
+        let businessShortcut = UIViewController()
+        businessShortcut.view.backgroundColor = .systemBackground
         let home = UIHostingController(rootView: NativeHome(status: status,
-            openBusiness: { [weak self] in self?.tabs?.selectedIndex = 1 },
+            openBusiness: { [weak self] in self?.openBusinessPage() },
             openSettings: { [weak self] in self?.tabs?.selectedIndex = 2 }))
         let settings = UIHostingController(rootView: NativeSettings(status: status,
             checkUpdate: { [weak self] in
                 guard let self = self, let web = self.business else { return }
-                self.tabs?.selectedIndex = 1
                 web.loadViewIfNeeded()
                 web.checkUpdate(manual: true)
             },
             setTheme: { [weak self] value in self?.applyTheme(value) },
             enableLock: { [weak self] completion in self?.enableLock(completion: completion) }))
         home.tabBarItem = UITabBarItem(title: "首页", image: UIImage(systemName: "house"), tag: 0)
-        businessNav.tabBarItem = UITabBarItem(title: "业务", image: UIImage(systemName: "square.grid.2x2"), tag: 1)
+        businessShortcut.tabBarItem = UITabBarItem(title: "业务", image: UIImage(systemName: "square.grid.2x2"), tag: 1)
         settings.tabBarItem = UITabBarItem(title: "我的", image: UIImage(systemName: "person.crop.circle"), tag: 2)
-        tabs.viewControllers = [home, businessNav, settings]
+        tabs.viewControllers = [home, businessShortcut, settings]
+        tabs.delegate = self
         tabs.selectedIndex = 0
         if #available(iOS 26.0, *) {
             // UIKit uses the system Liquid Glass tab bar.
@@ -64,11 +69,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         self.tabs = tabs
         self.business = web
+        self.businessNavigation = businessNav
+        self.businessShortcut = businessShortcut
+        web.onReturnToNativeHome = { [weak self] in self?.returnToNativeHome() }
         web.updatePresenter = { [weak tabs] in
-            var vc = tabs?.selectedViewController
-            if let nav = vc as? UINavigationController { vc = nav.visibleViewController }
-            while let presented = vc?.presentedViewController { vc = presented }
-            return vc
+            guard let tabs = tabs else { return nil }
+            var vc: UIViewController? = tabs.presentedViewController ?? tabs.selectedViewController
+            while true {
+                if let presented = vc?.presentedViewController { vc = presented; continue }
+                if let nav = vc as? UINavigationController, let visible = nav.visibleViewController, visible !== vc { vc = visible; continue }
+                return vc
+            }
         }
         web.onUpdateFeed = { [weak self] notes, announcement, purchaseURL in
             self?.status.releaseNotes = notes
@@ -89,6 +100,30 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         needsUnlock = UserDefaults.standard.bool(forKey: lockKey)
         if needsUnlock { showShield() }
         else { web.loadViewIfNeeded() }
+    }
+
+    // Business is an independent full-screen modal, not a child of the native tabs.
+    func tabBarController(_ tabBarController: UITabBarController,
+                          shouldSelect viewController: UIViewController) -> Bool {
+        if viewController === businessShortcut {
+            openBusinessPage()
+            return false
+        }
+        return true
+    }
+
+    private func openBusinessPage() {
+        guard let tabs = tabs, let nav = businessNavigation,
+              !needsUnlock, shield == nil, tabs.presentedViewController == nil,
+              nav.presentingViewController == nil else { return }
+        tabs.present(nav, animated: true)
+    }
+
+    private func returnToNativeHome() {
+        guard let tabs = tabs, let nav = businessNavigation,
+              nav.presentingViewController != nil else { return }
+        tabs.selectedIndex = 0
+        nav.dismiss(animated: true)
     }
 
     private func applyTheme(_ value: String) {
@@ -214,15 +249,6 @@ private struct NativeHome: View {
                         Spacer()
                         Image(systemName: "cloud.sun.fill").font(.system(size: 38)).foregroundStyle(.blue)
                     }.padding(.top, 8)
-                    VStack(alignment: .leading, spacing: 14) {
-                        Label("云端业务", systemImage: "cloud.fill").font(.headline)
-                        Text("账号管理 · 等级成长 · 会员任务").font(.subheadline)
-                        Text("使用现有网站账号，继续管理你的业务。").font(.footnote).foregroundStyle(.secondary)
-                        Button(action: openBusiness) {
-                            Label("进入业务中心", systemImage: "arrow.right.circle.fill")
-                                .font(.headline).frame(maxWidth: .infinity)
-                        }.buttonStyle(.borderedProminent).tint(.blue)
-                    }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
                     VStack(alignment: .leading, spacing: 12) {
                         Label("闲鱼购买专区", systemImage: "bag.fill").font(.headline)
                         Text("QQ等级加速代挂").font(.subheadline)
@@ -236,6 +262,15 @@ private struct NativeHome: View {
                                 .frame(maxWidth: .infinity)
                                 .background(Color(red: 1, green: 0.88, blue: 0.23), in: Capsule())
                         }.buttonStyle(.plain).disabled(openingPurchase)
+                    }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
+                    VStack(alignment: .leading, spacing: 14) {
+                        Label("云端业务", systemImage: "cloud.fill").font(.headline)
+                        Text("账号管理 · 等级成长 · 会员任务").font(.subheadline)
+                        Text("使用现有网站账号，继续管理你的业务。").font(.footnote).foregroundStyle(.secondary)
+                        Button(action: openBusiness) {
+                            Label("进入业务中心", systemImage: "arrow.right.circle.fill")
+                                .font(.headline).frame(maxWidth: .infinity)
+                        }.buttonStyle(.borderedProminent).tint(.blue)
                     }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
                     VStack(alignment: .leading, spacing: 10) {
                         Label("系统公告", systemImage: "megaphone").font(.headline)
@@ -281,7 +316,7 @@ private struct NativeSettings: View {
                         Image(systemName: "person.crop.circle.fill").font(.system(size: 44)).foregroundStyle(.blue)
                         VStack(alignment: .leading) {
                             Text("牛哞哞云").font(.headline)
-                            Text("V6.0 原生混合版").font(.subheadline).foregroundStyle(.secondary)
+                            Text("V6.0.1 原生混合版").font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -322,7 +357,7 @@ private struct LabeledVersion: View {
         HStack {
             Text("当前版本")
             Spacer()
-            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.0").foregroundStyle(.secondary)
+            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.0.1").foregroundStyle(.secondary)
         }
     }
 }
