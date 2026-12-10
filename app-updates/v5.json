@@ -1,10 +1,10 @@
 {
-  "build": 630,
-  "version": "6.3",
-  "notes": "【旧版用户下载方法】\n请打开 Safari 浏览器，手动输入：\nupdate.qqniu.cn\n进入官方更新中心，点击「立即下载 IPA」或「复制 IPA 下载链接」。下载后自行签名安装。\nV6.2 用户可直接在 App 内下载。\n\n本次更新：\n1. 原生首页新增 QQ、微信专属客服，支持复制账号及打开客服应用。\n2. 支持远程调整客服账号、二维码及服务时间。\n3. 支持 App 内下载 IPA、进度显示、取消及分享至签名工具。\n4. 保留液态玻璃界面、独立业务导航、闲鱼购买、支付跳转与 Face ID 应用锁。\n\n注意：旧版弹窗末尾的安装包尚未开放是指签名 OTA 安装，未签名 IPA 请通过官方更新中心下载。",
+  "build": 640,
+  "version": "6.4",
+  "notes": "【牛哞哞云 V6.4 更新】\n1. 新增自定义背景图片功能，支持恢复默认背景。\n2. 保留原生首页、液态玻璃界面、客服入口和原有业务功能。\n3. 延续 App 内 IPA 下载及签名安装流程。\n\n【安装方法】\n支持应用内下载的旧版本可直接点击下载 IPA，下载后自行签名安装。\n其他旧版用户请在 Safari 输入 update.qqniu.cn，进入官方更新中心下载或复制 IPA 链接。\n安装包未签名，不支持直接 OTA 安装。",
   "manifest": null,
   "css": "",
-  "announcement": "牛哞哞云 V6.3 更新：旧版用户请在 Safari 输入 update.qqniu.cn，进入官方更新中心下载或复制 IPA 链接，下载后自行签名安装。V6.2 用户可在 App 内下载。",
+  "announcement": "牛哞哞云 V6.4（Build 640）已发布，新增自定义背景图片与恢复默认背景功能。请在 App 内下载新版 IPA，或通过 update.qqniu.cn 下载，下载后自行签名安装。",
   "purchaseURL": "https://m.tb.cn/h.juz8Z1m?tk=oK6o6P9Eh4u",
   "support": {
     "enabled": true,
@@ -12,5 +12,5 @@
     "wechat": "L213_-",
     "message": "购买咨询 · 使用帮助 · 售后服务"
   },
-  "downloadURL": "https://update.qqniu.cn/ipa/ZanApp-V6.3-Native.ipa"
+  "downloadURL": "https://update.qqniu.cn/ipa/niuniu-6.4.ipa"
 }
