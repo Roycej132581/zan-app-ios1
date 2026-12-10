@@ -1,0 +1,99 @@
+name: Publish verified Niuniu Cloud V6.4
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-v64.yml'
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: niuniu-cloud-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download exact successful V6.4 build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/v64"
+          gh run download 48510543306 --repo "$GITHUB_REPOSITORY" --name ZanApp-V6.4-Native-unsigned-ipa --dir "$RUNNER_TEMP/v64"
+          python3 - "$RUNNER_TEMP/v64/ZanApp-V6.4-Native.ipa" <<'PY'
+          import sys, zipfile, plistlib
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.testzip() is None
+              p=plistlib.loads(z.read('Payload/ZanApp.app/Info.plist'))
+              assert p['CFBundleShortVersionString']=='6.4'
+              assert str(p['CFBundleVersion'])=='640'
+              assert p['CFBundleIdentifier']=='cn.78dgw.zan'
+              assert 'Payload/ZanApp.app/ZanApp' in z.namelist()
+          PY
+      - name: Stage package without changing update feed
+        run: |
+          set -euo pipefail
+          mkdir -p app-updates/ipa
+          cp "$RUNNER_TEMP/v64/ZanApp-V6.4-Native.ipa" app-updates/ipa/niuniu-6.4.ipa
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add app-updates/ipa/niuniu-6.4.ipa
+          if ! git diff --cached --quiet; then
+            git commit -m 'Stage verified unsigned Niuniu Cloud V6.4 IPA'
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
+      - name: Verify public HTTPS package before announcing
+        run: |
+          set -euo pipefail
+          expected="$(sha256sum app-updates/ipa/niuniu-6.4.ipa | cut -d' ' -f1)"
+          for attempt in $(seq 1 18); do
+            if curl --fail --silent --show-error --proto '=https' --max-time 20 'https://update.qqniu.cn/ipa/niuniu-6.4.ipa' -o "$RUNNER_TEMP/live.ipa" && [ "$(sha256sum "$RUNNER_TEMP/live.ipa" | cut -d' ' -f1)" = "$expected" ]; then
+              echo "Verified public V6.4 package"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Public IPA not verified; V6.3 announcement remains unchanged."
+          exit 1
+      - name: Publish V6.4 update feed and download page
+        run: |
+          set -euo pipefail
+          git pull --rebase origin main
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('app-updates/v5.json')
+          feed=json.loads(p.read_text())
+          assert int(feed['build']) in (630,640), 'Refusing to overwrite newer or unexpected feed'
+          feed.update(build=640,version='6.4',manifest=None,downloadURL='https://update.qqniu.cn/ipa/niuniu-6.4.ipa',
+            notes='牛哞哞云 V6.4 更新\n1. 支持原生首页自定义壁纸。\n2. 壁纸选择与恢复入口移至个人中心设置。\n3. 优化远程首页配置，本地自定义壁纸优先。\n4. 调整管理入口，保留网站原有授权验证。\n5. 保留客服、闲鱼购买、Face ID 及 App 内 IPA 下载。\n已知问题：欢迎页登录状态展示仍待确认。\n安装包未签名，下载后自行签名安装。旧版本请在 Safari 打开 update.qqniu.cn 下载。',
+            announcement='牛哞哞云 V6.4 已发布：新增自定义首页背景、个人中心壁纸设置及远程首页配置优化。下载 IPA 后自行签名安装。旧版用户请访问 update.qqniu.cn。')
+          p.write_text(json.dumps(feed,ensure_ascii=False,indent=2)+'\n')
+          h=Path('app-updates/index.html')
+          s=h.read_text().replace('V6.3 / Build 630','V6.4 / Build 640').replace('ZanApp-V6.3-Native.ipa','niuniu-6.4.ipa')
+          h.write_text(s)
+          PY
+          git add app-updates/v5.json app-updates/index.html
+          if ! git diff --cached --quiet; then
+            git commit -m 'Publish Niuniu Cloud V6.4 update announcement after download verification'
+            git push origin HEAD:main
+          fi
+      - name: Verify live announcement
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 18); do
+            if curl --fail --silent --show-error --proto '=https' --max-time 15 'https://update.qqniu.cn/v5.json' -o "$RUNNER_TEMP/live-feed.json" && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert int(d["build"]) == 640 and d["version"] == "6.4" and d["downloadURL"] == "https://update.qqniu.cn/ipa/niuniu-6.4.ipa"' "$RUNNER_TEMP/live-feed.json"; then
+              echo "V6.4 live update confirmed"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Feed committed but public deployment not yet verified."
+          exit 1
