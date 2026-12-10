@@ -32,10 +32,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         // 默认数据存储：Cookie / 缓存 / 本地存储都持久化，登录不丢失。
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        config.userContentController.addUserScript(WKUserScript(source: Self.glassScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         // 允许网页内播放视频等媒体；不强制用户手势。
         config.mediaTypesRequiringUserActionForPlayback = []
 
         webView = WKWebView(frame: .zero, configuration: config)
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
@@ -66,62 +70,30 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         refreshControl.addTarget(self, action: #selector(pullToRefresh), for: .valueChanged)
         webView.scrollView.refreshControl = refreshControl
 
-        // 底部工具栏：返回 / 前进 / 刷新 / 分享
-        navigationController?.isToolbarHidden = false
-        let spacer = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
-        toolbarItems = [backButton, spacer, forwardButton, spacer, refreshButton, spacer, shareButton]
+        navigationController?.isToolbarHidden = true
+        navigationItem.leftBarButtonItem = backButton
+        let menu = UIMenu(children: [
+            UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
+            UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
+            UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.sharePage() }
+        ])
+        navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: menu)
         updateNavigationButtons()
-
         configureGlassAppearance()
         webView.load(URLRequest(url: Self.homeURL))
     }
 
     private func configureGlassAppearance() {
+        navigationController?.isToolbarHidden = true
+        navigationController?.navigationBar.isTranslucent = true
         if #available(iOS 26.0, *) {
-            // Let UIKit provide native Liquid Glass with the iOS 26 SDK.
-            navigationController?.navigationBar.isTranslucent = true
-            navigationController?.toolbar.isTranslucent = true
-            navigationController?.isToolbarHidden = true
-            let glass = UIVisualEffectView(effect: UIGlassEffect())
-            glass.translatesAutoresizingMaskIntoConstraints = false
-            glass.layer.cornerRadius = 27
-            glass.clipsToBounds = true
-            glass.isUserInteractionEnabled = true
-            let stack = UIStackView()
-            stack.axis = .horizontal
-            stack.distribution = .fillEqually
-            stack.translatesAutoresizingMaskIntoConstraints = false
-            for (symbol, action) in [("chevron.left", #selector(goBack)), ("chevron.right", #selector(goForward)), ("arrow.clockwise", #selector(reloadPage)), ("square.and.arrow.up", #selector(sharePage))] {
-                let button = UIButton(type: .system)
-                button.setImage(UIImage(systemName: symbol), for: .normal)
-                button.addTarget(self, action: action, for: .touchUpInside)
-                stack.addArrangedSubview(button)
-            }
-            view.addSubview(glass)
-            glass.contentView.addSubview(stack)
-            NSLayoutConstraint.activate([
-                glass.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
-                glass.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
-                glass.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
-                glass.heightAnchor.constraint(equalToConstant: 54),
-                stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor),
-                stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
-                stack.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
-                stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor)
-            ])
-            webView.scrollView.contentInset.bottom = 72
-            webView.scrollView.verticalScrollIndicatorInsets.bottom = 72
+            // Default system navigation appearance provides native glass controls.
         } else {
             let nav = UINavigationBarAppearance()
             nav.configureWithTransparentBackground()
             nav.backgroundEffect = UIBlurEffect(style: .systemMaterial)
             navigationController?.navigationBar.standardAppearance = nav
             navigationController?.navigationBar.scrollEdgeAppearance = nav
-            let bar = UIToolbarAppearance()
-            bar.configureWithTransparentBackground()
-            bar.backgroundEffect = UIBlurEffect(style: .systemMaterial)
-            navigationController?.toolbar.standardAppearance = bar
-            navigationController?.toolbar.scrollEdgeAppearance = bar
         }
     }
 
@@ -171,55 +143,62 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
 
     private func applyGlassTheme() {
-        guard webView.url?.scheme == "https", webView.url?.host == Self.homeURL.host else { return }
-        let script = """
-        (() => {
-          let style = document.getElementById('niu-glass-theme');
-          if (!style) {
-            style = document.createElement('style');
-            style.id = 'niu-glass-theme';
-            document.head.appendChild(style);
-          }
-          style.textContent = `
-            :root { --niu-glass: rgba(255,255,255,.68); --niu-edge: rgba(255,255,255,.65); }
-            @media (prefers-color-scheme: dark) {
-              :root { --niu-glass: rgba(35,35,42,.72); --niu-edge: rgba(255,255,255,.14); }
-            }
-            .card, .el-card, .ant-card, .van-cell-group--inset {
-              background: var(--niu-glass) !important;
-              -webkit-backdrop-filter: blur(20px) saturate(160%);
-              backdrop-filter: blur(20px) saturate(160%);
-              border: 1px solid var(--niu-edge);
-              border-radius: 20px;
-              box-shadow: 0 8px 28px rgba(0,0,0,.08), inset 0 1px 0 var(--niu-edge);
-            }
-            html { background: #dce7f4 !important; }
-            body { background: radial-gradient(ellipse at 10% 15%, #d1e6ff, transparent 60%), radial-gradient(ellipse at 90% 60%, #f5d9ef, transparent 65%), #e5edf5 !important; background-attachment: fixed !important; }
-            :is(header, nav, aside, dialog, [role="dialog"], [role="menu"], [class*="card" i], [class*="panel" i], [class*="modal" i], [class*="dropdown" i], [class*="popup" i], [class*="quick" i], [class*="widget" i], [class*="bg-white"], .bg-light, .list-group, .table-responsive) {
-              background-color: var(--niu-glass) !important;
-              -webkit-backdrop-filter: blur(24px) saturate(170%);
-              backdrop-filter: blur(24px) saturate(170%);
-              border-color: var(--niu-edge) !important;
-              box-shadow: 0 6px 22px rgba(30,50,80,.10), inset 0 1px 1px var(--niu-edge);
-            }
-            :is(button, .btn, .el-button, .van-button, input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
-              border-radius: 18px !important;
-              -webkit-backdrop-filter: blur(16px) saturate(150%);
-              backdrop-filter: blur(16px) saturate(150%);
-              box-shadow: inset 0 1px 1px var(--niu-edge), 0 3px 10px rgba(30,50,80,.08);
-            }
-            @media (prefers-color-scheme: dark) {
-              html { background: #171d2b !important; }
-              body { background: radial-gradient(ellipse at 10% 15%, #263b58, transparent 60%), radial-gradient(ellipse at 90% 60%, #392d49, transparent 65%), #171d2b !important; background-attachment: fixed !important; }
-            }
-            @media (prefers-reduced-transparency: reduce) {
-              :is(header, nav, aside, dialog, [role="dialog"], [class*="card" i], [class*="panel" i]) { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
-            }
-          `;
-        })();
-        """
-        webView.evaluateJavaScript(script, completionHandler: nil)
+        webView.evaluateJavaScript(Self.glassScript, completionHandler: nil)
     }
+
+    private static let glassScript = #"""
+    (() => {
+      if (location.protocol !== 'https:' || location.hostname !== 'zan.78dgw.cn' || window.__niuGlassV3) return;
+      window.__niuGlassV3 = true;
+      const style = document.createElement('style');
+      style.id = 'niu-glass-v3';
+      style.textContent = `
+        html { background: #d5e4f3 !important; }
+        body { background: radial-gradient(ellipse at 12% 10%,#b5d7ff,transparent 55%),radial-gradient(ellipse at 90% 65%,#e9bfe9,transparent 58%),linear-gradient(145deg,#dce9f6,#cbd9ed) !important; background-attachment:fixed !important; }
+        [data-niu-surface="root"] { background: transparent !important; }
+        [data-niu-surface="glass"] {
+          background-color: rgba(255,255,255,.48) !important;
+          -webkit-backdrop-filter: blur(18px) saturate(155%) !important;
+          backdrop-filter: blur(18px) saturate(155%) !important;
+          box-shadow: inset 0 1px 0 rgba(255,255,255,.8),0 5px 18px rgba(45,65,100,.10) !important;
+          border-color: rgba(255,255,255,.65) !important;
+        }
+        [data-niu-surface="nav"] {
+          background-color: rgba(255,255,255,.62) !important;
+          -webkit-backdrop-filter: blur(24px) saturate(170%) !important;
+          backdrop-filter: blur(24px) saturate(170%) !important;
+          box-shadow: inset 0 1px 0 rgba(255,255,255,.85),0 -3px 16px rgba(45,65,100,.10) !important;
+        }
+        [data-niu-surface="field"] { background-color:rgba(255,255,255,.55) !important; border-color:rgba(120,145,180,.3) !important; }
+        @media(prefers-reduced-transparency:reduce) {
+          [data-niu-surface="glass"],[data-niu-surface="nav"],[data-niu-surface="field"] { background-color:#f2f5fa !important; -webkit-backdrop-filter:none !important; backdrop-filter:none !important; }
+        }
+      `;
+      (document.head || document.documentElement).appendChild(style);
+      const white = c => { const m = c.match(/^rgba?\(([^)]+)\)$/); if (!m) return false; const a=m[1].split(',').map(Number); return a.length>=3 && Math.min(...a.slice(0,3))>=225 && (a[3]===undefined || a[3]>.7); };
+      function scan() {
+        const nodes = document.querySelectorAll('div,section,article,main,header,footer,nav,aside,form,li,button,input,select,textarea,[role="dialog"],[role="tablist"]');
+        for (const el of nodes) {
+          if (el.hasAttribute('data-niu-surface')) continue;
+          const cs=getComputedStyle(el), rect=el.getBoundingClientRect();
+          if(rect.width<24 || rect.height<20 || !white(cs.backgroundColor) || cs.backgroundImage!=='none') continue;
+          const tag=el.tagName, role=el.getAttribute('role');
+          const cls=typeof el.className==='string'?el.className:'';
+          let kind='glass';
+          if (/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(tag)) kind='field';
+          else if (tag==='NAV'||tag==='HEADER'||tag==='FOOTER'||role==='tablist'||((cs.position==='fixed'||cs.position==='sticky')&&rect.width>innerWidth*.7&&rect.height<150)) kind='nav';
+          else if(role!=='dialog' && (tag==='MAIN'||/^(app|root)$/.test(el.id)|| (rect.width>=innerWidth*.95 && rect.height>=innerHeight*.75 && cs.position==='static' && !/modal|dialog|popup/i.test(cls)))) kind='root';
+          el.setAttribute('data-niu-surface',kind);
+        }
+      }
+      let queued=false;
+      function schedule(){ if(queued)return; queued=true; requestAnimationFrame(()=>{queued=false;scan();}); }
+      new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','hidden']});
+      addEventListener('resize',schedule);
+      addEventListener('pageshow',schedule);
+      scan();
+    })();
+    """#
 
     // MARK: - WKNavigationDelegate
 
