@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import CryptoKit
 
 /// zan.78dgw.cn 的 iOS 套壳：WKWebView 加载网站，登录状态靠 Cookie 保持。
 /// 登录 Cookie 保存在 WKWebsiteDataStore.default() 中，App 重启后仍在，
@@ -12,6 +13,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var progressView: UIProgressView!
     private var lastPageURL: URL?
     private var recoveringWebContent = false
+    private var lastRecoveryAt = Date.distantPast
     private var lastExternalURL: URL?
     private var lastExternalOpenAt = Date.distantPast
     var onReturnToNativeHome: (() -> Void)?
@@ -116,7 +118,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       if (location.origin !== 'https://zan.78dgw.cn' || window.__niuBusinessEntryV64) return;
       const key = 'niu.app.businessEntry.v64';
       const attempt = 'niu.app.businessEntryAttempt.v64';
-      let logoutRequested = false, redirecting = false, pending = false;
+      let logoutRequested = false, sawGuestAfterLogout = false, redirecting = false, pending = false;
       function safeRoute(value) {
         try {
           const u = new URL(value, location.origin);
@@ -147,10 +149,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         return Array.from(document.querySelectorAll('input[type="password"]')).some(visible);
       }
       function scan() {
-        if (redirecting || logoutRequested || !document.body) return;
+        if (redirecting || !document.body) return;
         const guest = root() && welcome();
         const route = safeRoute(location.href);
-        const logout = controls().some(logoutLabel);
+        const logout = controls().some(e => visible(e) && logoutLabel(e));
+        if (logoutRequested) {
+          if (guest || loginForm()) sawGuestAfterLogout = true;
+          if (!(sawGuestAfterLogout && route && logout && !loginForm() && !welcome())) return;
+          logoutRequested = false;
+          sawGuestAfterLogout = false;
+        }
         if (guest) {
           const saved = read();
           const target = saved && safeRoute(saved);
@@ -165,8 +173,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         if (loginForm() && !logout) { clear(); return; }
         if (route && logout && !loginForm() && !welcome()) {
-          if (!read()) save(route);
-          else { try { sessionStorage.removeItem(attempt); } catch (_) {} }
+          try {
+            if (!read() || sessionStorage.getItem(attempt) === '1') save(route);
+            else sessionStorage.removeItem(attempt);
+          } catch (_) {}
         }
       }
       function schedule() {
@@ -178,9 +188,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         const target = e.target instanceof Element ? e.target.closest('a,button,[role="button"],[role="menuitem"]') : null;
         if (target && logoutLabel(target)) {
           logoutRequested = true;
+          sawGuestAfterLogout = false;
           clear();
-        } else if (!root() && !loginForm()) {
-          try { sessionStorage.removeItem(attempt); } catch (_) {}
         }
         schedule();
       }, true);
@@ -191,7 +200,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         },
         clear: () => { clear(); return true; }
       };
-      new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class','hidden','aria-hidden'] });
+      new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class','hidden','aria-hidden','style'] });
+      for (const method of ['pushState', 'replaceState']) {
+        const original = history[method];
+        history[method] = function(...args) { const result = original.apply(this, args); schedule(); return result; };
+      }
       addEventListener('pageshow', schedule);
       addEventListener('popstate', schedule);
       addEventListener('hashchange', schedule);
@@ -245,13 +258,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     """#
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        guard !recoveringWebContent else { return }
-        recoveringWebContent = true
-        if let url = lastPageURL, url.scheme == "https", url.host == Self.homeURL.host {
-            webView.load(URLRequest(url: url))
-        } else {
-            webView.load(URLRequest(url: Self.homeURL))
+        guard !recoveringWebContent, Date().timeIntervalSince(lastRecoveryAt) >= 15 else {
+            recoveringWebContent = false
+            showLoadError(NSError(domain: "NiuWeb", code: 1, userInfo: [NSLocalizedDescriptionKey: "网页进程多次退出，请手动重试。"])); return
         }
+        recoveringWebContent = true
+        lastRecoveryAt = Date()
+        webView.load(URLRequest(url: lastPageURL ?? Self.homeURL))
     }
 
     private func configureGlassAppearance() {
@@ -297,11 +310,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     @objc private func goBack() { webView.goBack() }
     @objc private func goForward() { webView.goForward() }
-    @objc private func reloadPage() { webView.reload() }
+    @objc private func reloadPage() {
+        recoveringWebContent = false
+        lastRecoveryAt = .distantPast
+        if webView.url == nil { webView.load(URLRequest(url: lastPageURL ?? Self.homeURL)) }
+        else { webView.reload() }
+    }
 
     @objc private func pullToRefresh() {
-        webView.reload()
-        webView.scrollView.refreshControl?.endRefreshing()
+        reloadPage()
     }
 
     @objc private func sharePage() {
@@ -399,6 +416,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let version: String
         let notes: String
         let downloadURL: String?
+        let sha256: String?
+        let sizeBytes: Int64?
         let css: String?
         let announcement: String?
         let purchaseURL: String?
@@ -407,6 +426,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private let updateFeedURL = URL(string: "https://update.qqniu.cn/v5.json")!
     private var remoteCSS: String? = UserDefaults.standard.string(forKey: "niu.remoteCSS.v5")
     private var checkingUpdate = false
+    private var pendingManualUpdate = false
     private var lastAutomaticUpdateBuild: Int?
     private var ipaDownload: IPAUpdateDownload?
 
@@ -414,14 +434,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         guard webView.url?.scheme == "https", webView.url?.host == Self.homeURL.host,
               let css = remoteCSS else { return }
         webView.callAsyncJavaScript("""
-            let style = document.getElementById('niu-remote-style');
+            var style = document.getElementById('niu-remote-style');
             if (!style) { style = document.createElement('style'); style.id = 'niu-remote-style'; document.head.appendChild(style); }
             style.textContent = css;
             """, arguments: ["css": css], in: nil, in: .page, completionHandler: nil)
     }
 
     func checkUpdate(manual: Bool) {
-        guard !checkingUpdate, ipaDownload == nil else { return }
+        guard ipaDownload == nil else { return }
+        if checkingUpdate { pendingManualUpdate = pendingManualUpdate || manual; return }
         checkingUpdate = true
         var request = URLRequest(url: updateFeedURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -429,6 +450,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.checkingUpdate = false
+                let manual = manual || self.pendingManualUpdate
+                self.pendingManualUpdate = false
                 guard error == nil, let http = response as? HTTPURLResponse,
                       http.statusCode == 200, http.url?.host == self.updateFeedURL.host,
                       http.url?.scheme == "https", let data = data, data.count <= 262144,
@@ -457,8 +480,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     UserDefaults.standard.set(css, forKey: "niu.remoteCSS.v5")
                     self.applyRemoteStyle()
                 }
-                let currentBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 630
-                let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.3"
+                guard let currentBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") else {
+                    if manual { self.updateMessage("无法检查更新", "当前安装包版本号无效。") }
+                    return
+                }
+                let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
                 let notes = feed.notes.trimmingCharacters(in: .whitespacesAndNewlines)
                 let displayNotes = notes.isEmpty ? "暂无详细更新说明。" : notes
                 guard feed.build > currentBuild else {
@@ -483,16 +509,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 let alert = UIAlertController(title: "发现新版本 V" + feed.version, message: message, preferredStyle: .alert)
                 if let url = downloadURL {
                     alert.addAction(UIAlertAction(title: "稍后更新", style: .cancel))
-                    alert.addAction(UIAlertAction(title: "立即下载 IPA", style: .default) { [weak self, weak presenter] _ in
+                    alert.addAction(UIAlertAction(title: "立即下载 IPA", style: .default) { [weak self, weak presenter, weak alert] _ in
                         guard let self = self, let presenter = presenter else { return }
                         // UIAlertAction automatically dismisses its alert. Wait for that transition.
-                        if let coordinator = alert.transitionCoordinator {
+                        if let coordinator = alert?.transitionCoordinator {
                             coordinator.animate(alongsideTransition: nil) { _ in
-                                self.startIPADownload(url, build: feed.build, presenter: presenter)
+                                self.startIPADownload(url, build: feed.build, version: feed.version, sha256: feed.sha256, sizeBytes: feed.sizeBytes, presenter: presenter)
                             }
                         } else {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                                self.startIPADownload(url, build: feed.build, presenter: presenter)
+                                self.startIPADownload(url, build: feed.build, version: feed.version, sha256: feed.sha256, sizeBytes: feed.sizeBytes, presenter: presenter)
                             }
                         }
                     })
@@ -505,11 +531,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }.resume()
     }
 
-    private func startIPADownload(_ url: URL, build: Int, presenter: UIViewController) {
+    private func startIPADownload(_ url: URL, build: Int, version: String, sha256: String?, sizeBytes: Int64?, presenter: UIViewController) {
         guard ipaDownload == nil, presenter.viewIfLoaded?.window != nil,
               presenter.presentedViewController == nil else { return }
         let dialog = UIAlertController(title: "正在下载 IPA", message: "正在连接…", preferredStyle: .alert)
-        let download = IPAUpdateDownload(url: url, build: build)
+        let download = IPAUpdateDownload(url: url, build: build, version: version, expectedSHA256: sha256, expectedSize: sizeBytes)
         ipaDownload = download
         dialog.addAction(UIAlertAction(title: "取消下载", style: .cancel) { [weak self, weak download] _ in
             download?.cancel()
@@ -539,7 +565,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     presenter.present(sheet, animated: true)
                 case .failure(let error):
                     let failed = UIAlertController(title: "下载失败", message: error.localizedDescription, preferredStyle: .alert)
-                    failed.addAction(UIAlertAction(title: "确定", style: .default))
+                    failed.addAction(UIAlertAction(title: "复制下载链接", style: .default) { _ in UIPasteboard.general.url = url })
+                    failed.addAction(UIAlertAction(title: "确定", style: .cancel))
                     presenter.present(failed, animated: true)
                 }
             }
@@ -568,7 +595,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         recoveringWebContent = false
-        if let url = webView.url, url.scheme == "https", url.host == Self.homeURL.host { lastPageURL = url }
+        progressView.isHidden = true
+        webView.scrollView.refreshControl?.endRefreshing()
+        if let url = webView.url, url.scheme == "https", url.host == Self.homeURL.host,
+           url.query == nil, url.fragment == nil, url.user == nil, url.password == nil,
+           url.path.range(of: #"(?:^|/)(?:login|logout|auth|oauth|callback|reset|payment|pay|order|checkout)(?:/|$)"#, options: [.caseInsensitive, .regularExpression]) == nil {
+            lastPageURL = url
+        }
         updateNavigationButtons()
         applyGlassTheme()
         // 页面标题同步到导航栏（网站有标题时）
@@ -661,6 +694,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let nsError = error as NSError
         // 用户主动取消加载不弹提示
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
+        recoveringWebContent = false
+        progressView.isHidden = true
+        webView.scrollView.refreshControl?.endRefreshing()
         guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
         let alert = UIAlertController(
             title: "加载失败",
@@ -668,7 +704,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: "重试", style: .default) { [weak self] _ in
-            self?.webView.reload()
+            self?.reloadPage()
         })
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         present(alert, animated: true)
@@ -680,20 +716,28 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 private final class IPAUpdateDownload: NSObject, URLSessionDownloadDelegate {
     private let url: URL
     private let build: Int
+    private let version: String
+    private let expectedSHA256: String?
+    private let expectedSize: Int64?
+    private let maxBytes: Int64 = 500 * 1_048_576
     private var session: URLSession?
     private var task: URLSessionDownloadTask?
     var onProgress: ((Int64, Int64) -> Void)?
     var onFinish: ((Result<URL, Error>) -> Void)?
 
-    init(url: URL, build: Int) {
+    init(url: URL, build: Int, version: String, expectedSHA256: String?, expectedSize: Int64?) {
         self.url = url
         self.build = build
+        self.version = version
+        self.expectedSHA256 = expectedSHA256
+        self.expectedSize = expectedSize
         super.init()
     }
 
     func start() {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 60
+        config.waitsForConnectivity = true
         config.timeoutIntervalForResource = 1800
         let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
         self.session = session
@@ -721,7 +765,7 @@ private final class IPAUpdateDownload: NSObject, URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
-        if totalBytesWritten > 500 * 1_048_576 || totalBytesExpectedToWrite > 500 * 1_048_576 {
+        if totalBytesWritten > maxBytes || totalBytesExpectedToWrite > maxBytes {
             downloadTask.cancel()
             return
         }
@@ -736,17 +780,36 @@ private final class IPAUpdateDownload: NSObject, URLSessionDownloadDelegate {
                   response.statusCode == 200, response.url?.scheme == "https", response.url?.host == url.host else {
                 throw NSError(domain: "IPAUpdate", code: 1, userInfo: [NSLocalizedDescriptionKey: "服务器未提供有效的 IPA 文件。"])
             }
+            let size = Int64(try location.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+            guard size >= 4, size <= maxBytes,
+                  expectedSize.map({ $0 == size }) ?? true,
+                  response.expectedContentLength <= 0 || response.expectedContentLength == size else {
+                throw NSError(domain: "IPAUpdate", code: 3, userInfo: [NSLocalizedDescriptionKey: "安装包大小不正确或下载不完整。"])
+            }
             let handle = try FileHandle(forReadingFrom: location)
             defer { try? handle.close() }
             guard try handle.read(upToCount: 4) == Data([0x50, 0x4B, 0x03, 0x04]) else {
                 throw NSError(domain: "IPAUpdate", code: 2, userInfo: [NSLocalizedDescriptionKey: "下载内容不是有效的 IPA 压缩文件。"])
+            }
+            if let expectedSHA256 = expectedSHA256 {
+                guard expectedSHA256.range(of: #"^[0-9a-fA-F]{64}$"#, options: .regularExpression) != nil else {
+                    throw NSError(domain: "IPAUpdate", code: 4, userInfo: [NSLocalizedDescriptionKey: "更新校验信息无效。"])
+                }
+                try handle.seek(toOffset: 0)
+                var digest = SHA256()
+                while let chunk = try handle.read(upToCount: 1_048_576), !chunk.isEmpty { digest.update(data: chunk) }
+                let actual = digest.finalize().map { String(format: "%02x", $0) }.joined()
+                guard actual == expectedSHA256.lowercased() else {
+                    throw NSError(domain: "IPAUpdate", code: 5, userInfo: [NSLocalizedDescriptionKey: "安装包 SHA-256 校验失败，请重新下载。"])
+                }
             }
             let fm = FileManager.default
             let directory = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
                 .appendingPathComponent("IPAUpdates", isDirectory: true)
                 .appendingPathComponent(UUID().uuidString, isDirectory: true)
             try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: nil)
-            let file = directory.appendingPathComponent("ZanApp-\(build).ipa")
+            let safeVersion = version.range(of: #"^[0-9]+(?:\.[0-9]+){1,3}$"#, options: .regularExpression) != nil && version.count <= 24 ? version : String(build)
+            let file = directory.appendingPathComponent("niuniu-\(safeVersion).ipa")
             try fm.moveItem(at: location, to: file)
             result = .success(file)
         } catch { result = .failure(error) }
