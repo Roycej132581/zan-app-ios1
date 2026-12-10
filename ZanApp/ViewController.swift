@@ -16,7 +16,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var lastExternalOpenAt = Date.distantPast
     var onReturnToNativeHome: (() -> Void)?
     var updatePresenter: (() -> UIViewController?)?
-    var onUpdateFeed: ((String, String?, String?) -> Void)?
+    var onUpdateFeed: ((String, String?, String?, SupportConfiguration?) -> Void)?
 
     private lazy var nativeHomeButton: UIBarButtonItem = {
         let item = UIBarButtonItem(image: UIImage(systemName: "house"), style: .plain, target: self, action: #selector(returnToNativeHome))
@@ -282,6 +282,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let css: String?
         let announcement: String?
         let purchaseURL: String?
+        let support: SupportConfiguration?
     }
     private let updateFeedURL = URL(string: "https://update.qqniu.cn/v5.json")!
     private var remoteCSS: String? = UserDefaults.standard.string(forKey: "niu.remoteCSS.v5")
@@ -315,14 +316,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     if manual { self.updateMessage("暂时无法获取更新", "请稍后重试。") }
                     return
                 }
-                self.onUpdateFeed?(feed.notes, feed.announcement, feed.purchaseURL)
+                self.onUpdateFeed?(feed.notes, feed.announcement, feed.purchaseURL, feed.support)
                 if let css = feed.css, css.utf8.count <= 131072 {
                     self.remoteCSS = css
                     UserDefaults.standard.set(css, forKey: "niu.remoteCSS.v5")
                     self.applyRemoteStyle()
                 }
-                let currentBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 620
-                let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.2"
+                let currentBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 630
+                let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.3"
                 let notes = feed.notes.trimmingCharacters(in: .whitespacesAndNewlines)
                 let displayNotes = notes.isEmpty ? "暂无详细更新说明。" : notes
                 guard feed.build > currentBuild else {

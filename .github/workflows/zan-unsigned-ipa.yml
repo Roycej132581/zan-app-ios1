@@ -1,4 +1,4 @@
-name: ZanApp V6.2 Native Hybrid IPA
+name: ZanApp V6.3 Native Hybrid IPA
 on:
   workflow_dispatch:
   push:
@@ -36,11 +36,11 @@ jobs:
           plutil -lint "$app/Info.plist"
           mkdir -p "$RUNNER_TEMP/zan-package/Payload" dist
           cp -R "$app" "$RUNNER_TEMP/zan-package/Payload/"
-          (cd "$RUNNER_TEMP/zan-package" && ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/dist/ZanApp-V6.2-Native.ipa")
-          unzip -tq dist/ZanApp-V6.2-Native.ipa
+          (cd "$RUNNER_TEMP/zan-package" && ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/dist/ZanApp-V6.3-Native.ipa")
+          unzip -tq dist/ZanApp-V6.3-Native.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: ZanApp-V6.2-Native-unsigned-ipa
-          path: dist/ZanApp-V6.2-Native.ipa
+          name: ZanApp-V6.3-Native-unsigned-ipa
+          path: dist/ZanApp-V6.3-Native.ipa
           if-no-files-found: error
           retention-days: 30

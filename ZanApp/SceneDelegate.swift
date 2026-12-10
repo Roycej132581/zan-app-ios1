@@ -3,11 +3,39 @@ import SwiftUI
 import LocalAuthentication
 import Network
 
+struct SupportConfiguration: Decodable {
+    let enabled: Bool?
+    let qq: String?
+    let wechat: String?
+    let qqQRURL: String?
+    let wechatQRURL: String?
+    let hours: String?
+    let message: String?
+
+    private func account(_ value: String?, pattern: String) -> String? {
+        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              value.range(of: pattern, options: .regularExpression) != nil else { return nil }
+        return value
+    }
+
+    var qqAccount: String? { account(qq, pattern: "^[0-9]{5,12}$") }
+    var wechatAccount: String? { account(wechat, pattern: "^[A-Za-z0-9_-]{5,32}$") }
+
+    func qrURL(_ value: String?) -> URL? {
+        guard let value = value, let url = URL(string: value),
+              url.scheme == "https", url.host == "update.qqniu.cn",
+              url.user == nil, url.password == nil, url.port == nil,
+              ["png", "jpg", "jpeg", "webp"].contains(url.pathExtension.lowercased()) else { return nil }
+        return url
+    }
+}
+
 final class NativeStatus: ObservableObject {
     @Published var online = false
     @Published var networkKnown = false
     @Published var announcement = ""
     @Published var releaseNotes = ""
+    @Published var support: SupportConfiguration?
     @Published var purchaseURL = URL(string: "https://m.tb.cn/h.juz8Z1m?tk=oK6o6P9Eh4u")!
 
     func setPurchaseURL(_ value: String?) {
@@ -81,10 +109,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UITabBarControllerDeleg
                 return vc
             }
         }
-        web.onUpdateFeed = { [weak self] notes, announcement, purchaseURL in
+        web.onUpdateFeed = { [weak self] notes, announcement, purchaseURL, support in
             self?.status.releaseNotes = notes
             self?.status.announcement = announcement ?? ""
             self?.status.setPurchaseURL(purchaseURL)
+            self?.status.support = support
         }
         window.rootViewController = tabs
         self.window = window
@@ -181,6 +210,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UITabBarControllerDeleg
                     self.needsUnlock = false
                     self.hideShield()
                     self.business?.loadViewIfNeeded()
+                    self.business?.checkUpdate(manual: false)
                 }
             }
         }
@@ -198,7 +228,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UITabBarControllerDeleg
     func sceneDidBecomeActive(_ scene: UIScene) {
         if authenticating { return }
         if needsUnlock { showShield(); unlock() }
-        else { hideShield() }
+        else {
+            hideShield()
+            if business?.isViewLoaded == true { business?.checkUpdate(manual: false) }
+        }
     }
     func sceneDidDisconnect(_ scene: UIScene) { network.cancel() }
 }
@@ -263,6 +296,9 @@ private struct NativeHome: View {
                                 .background(Color(red: 1, green: 0.88, blue: 0.23), in: Capsule())
                         }.buttonStyle(.plain).disabled(openingPurchase)
                     }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
+                    if status.support?.enabled != false {
+                        SupportPanel(config: status.support)
+                    }
                     VStack(alignment: .leading, spacing: 14) {
                         Label("云端业务", systemImage: "cloud.fill").font(.headline)
                         Text("账号管理 · 等级成长 · 会员任务").font(.subheadline)
@@ -298,6 +334,123 @@ private struct NativeHome: View {
     }
 }
 
+private struct SupportPanel: View {
+    let config: SupportConfiguration?
+    @State private var notice = ""
+    @State private var showNotice = false
+
+    private func copy(_ account: String, channel: String) {
+        UIPasteboard.general.string = account
+        notice = "已复制" + channel + "客服账号"
+        showNotice = true
+    }
+
+    private func openQQ(_ account: String) {
+        var components = URLComponents()
+        components.scheme = "mqqwpa"
+        components.host = "im"
+        components.path = "/chat"
+        components.queryItems = [URLQueryItem(name: "chat_type", value: "wpa"),
+                                 URLQueryItem(name: "uin", value: account)]
+        guard let url = components.url else { return }
+        UIApplication.shared.open(url, options: [:]) { opened in
+            if !opened {
+                DispatchQueue.main.async {
+                    UIPasteboard.general.string = account
+                    notice = "无法直接打开 QQ 聊天，已复制客服 QQ 号。请在 QQ 内搜索添加。"
+                    showNotice = true
+                }
+            }
+        }
+    }
+
+    private func openWeChat(_ account: String) {
+        UIPasteboard.general.string = account
+        guard let url = URL(string: "weixin://") else { return }
+        UIApplication.shared.open(url, options: [:]) { opened in
+            if !opened {
+                DispatchQueue.main.async {
+                    notice = "已复制客服微信号，请安装或手动打开微信后搜索添加。"
+                    showNotice = true
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func qr(_ url: URL?, label: String) -> some View {
+        if let url = url {
+            VStack(spacing: 6) {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().interpolation(.none).scaledToFit()
+                    case .failure:
+                        Text("二维码加载失败").font(.caption).foregroundStyle(.secondary)
+                    default:
+                        ProgressView()
+                    }
+                }
+                .frame(width: 140, height: 140)
+                .padding(8)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                Text(label).font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("专属客服", systemImage: "headphones").font(.headline)
+            Text(String((config?.message ?? "购买咨询 · 使用帮助 · 售后服务").prefix(180)))
+                .font(.subheadline).foregroundStyle(.secondary)
+            if let hours = config?.hours, !hours.isEmpty {
+                Label(String(hours.prefix(100)), systemImage: "clock")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Image(systemName: "bubble.left.fill").foregroundStyle(.blue)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("QQ 客服").font(.subheadline.bold())
+                        Text(config?.qqAccount ?? "暂未配置").font(.caption).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    Spacer()
+                    if let account = config?.qqAccount {
+                        Button { copy(account, channel: "QQ") } label: {
+                            Image(systemName: "doc.on.doc")
+                        }.buttonStyle(.borderless).accessibilityLabel("复制客服 QQ 号")
+                        Button("联系") { openQQ(account) }.buttonStyle(.borderedProminent).tint(.blue)
+                    }
+                }
+                qr(config?.qrURL(config?.qqQRURL), label: "QQ 客服二维码")
+                Divider()
+                HStack {
+                    Image(systemName: "bubble.left.and.bubble.right.fill").foregroundStyle(.green)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("微信客服").font(.subheadline.bold())
+                        Text(config?.wechatAccount ?? "暂未配置").font(.caption).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    Spacer()
+                    if let account = config?.wechatAccount {
+                        Button { copy(account, channel: "微信") } label: {
+                            Image(systemName: "doc.on.doc")
+                        }.buttonStyle(.borderless).accessibilityLabel("复制客服微信号")
+                        Button("复制并打开") { openWeChat(account) }.buttonStyle(.borderedProminent).tint(.green)
+                    }
+                }
+                qr(config?.qrURL(config?.wechatQRURL), label: "微信客服二维码")
+            }
+        }
+        .padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
+        .alert("客服提示", isPresented: $showNotice) {
+            Button("确定", role: .cancel) {}
+        } message: { Text(notice) }
+    }
+}
+
 private struct NativeSettings: View {
     @ObservedObject var status: NativeStatus
     let checkUpdate: () -> Void
@@ -316,7 +469,7 @@ private struct NativeSettings: View {
                         Image(systemName: "person.crop.circle.fill").font(.system(size: 44)).foregroundStyle(.blue)
                         VStack(alignment: .leading) {
                             Text("牛哞哞云").font(.headline)
-                            Text("V6.2 原生混合版").font(.subheadline).foregroundStyle(.secondary)
+                            Text("V6.3 原生混合版").font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -357,7 +510,7 @@ private struct LabeledVersion: View {
         HStack {
             Text("当前版本")
             Spacer()
-            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.2").foregroundStyle(.secondary)
+            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.3").foregroundStyle(.secondary)
         }
     }
 }
