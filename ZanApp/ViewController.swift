@@ -17,6 +17,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     var updatePresenter: (() -> UIViewController?)?
     var onUpdateFeed: ((String, String?) -> Void)?
 
+    private lazy var nativeHomeButton: UIBarButtonItem = {
+        let item = UIBarButtonItem(image: UIImage(systemName: "house"), style: .plain, target: self, action: #selector(returnToNativeHome))
+        item.accessibilityLabel = "返回原生首页"
+        return item
+    }()
+
     private lazy var backButton = UIBarButtonItem(
         image: UIImage(systemName: "chevron.left"),
         style: .plain, target: self, action: #selector(goBack)
@@ -79,7 +85,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         webView.scrollView.refreshControl = refreshControl
 
         navigationController?.isToolbarHidden = true
-        navigationItem.leftBarButtonItem = backButton
+        navigationItem.leftBarButtonItems = [nativeHomeButton, backButton]
         let menu = UIMenu(children: [
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
@@ -91,6 +97,41 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         configureGlassAppearance()
         webView.load(URLRequest(url: Self.homeURL))
         checkUpdate(manual: false)
+    }
+
+    // The website already owns its five business tabs. Never show both tab bars.
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        setNativeTabsHidden(true)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        setNativeTabsHidden(true)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // Restore only when switching to a different native tab, not during a payment handoff.
+        if let tabs = tabBarController, tabs.selectedViewController !== navigationController {
+            setNativeTabsHidden(false)
+        }
+    }
+
+    private func setNativeTabsHidden(_ hidden: Bool) {
+        guard let tabs = tabBarController else { return }
+        if #available(iOS 18.0, *) {
+            tabs.setTabBarHidden(hidden, animated: false)
+        } else {
+            tabs.tabBar.isHidden = hidden
+            tabs.view.setNeedsLayout()
+        }
+    }
+
+    @objc private func returnToNativeHome() {
+        guard let tabs = tabBarController else { return }
+        tabs.selectedIndex = 0
+        setNativeTabsHidden(false)
     }
 
     // Enable system password autofill without reading or storing passwords.
