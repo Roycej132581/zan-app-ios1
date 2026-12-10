@@ -8,6 +8,14 @@ final class NativeStatus: ObservableObject {
     @Published var networkKnown = false
     @Published var announcement = ""
     @Published var releaseNotes = ""
+    @Published var purchaseURL = URL(string: "https://m.tb.cn/h.juz8Z1m?tk=oK6o6P9Eh4u")!
+
+    func setPurchaseURL(_ value: String?) {
+        guard let value = value, let url = URL(string: value),
+              url.scheme == "https", url.host?.lowercased() == "m.tb.cn",
+              url.user == nil, url.password == nil, url.port == nil else { return }
+        purchaseURL = url
+    }
 }
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -62,9 +70,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             while let presented = vc?.presentedViewController { vc = presented }
             return vc
         }
-        web.onUpdateFeed = { [weak self] notes, announcement in
+        web.onUpdateFeed = { [weak self] notes, announcement, purchaseURL in
             self?.status.releaseNotes = notes
             self?.status.announcement = announcement ?? ""
+            self?.status.setPurchaseURL(purchaseURL)
         }
         window.rootViewController = tabs
         self.window = window
@@ -173,6 +182,25 @@ private struct NativeHome: View {
     @ObservedObject var status: NativeStatus
     let openBusiness: () -> Void
     let openSettings: () -> Void
+    @State private var purchaseError = false
+    @State private var openingPurchase = false
+
+    private func openPurchase() {
+        guard !openingPurchase else { return }
+        openingPurchase = true
+        let url = status.purchaseURL
+        UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in
+            DispatchQueue.main.async {
+                if opened { openingPurchase = false; return }
+                UIApplication.shared.open(url, options: [:]) { success in
+                    DispatchQueue.main.async {
+                        openingPurchase = false
+                        purchaseError = !success
+                    }
+                }
+            }
+        }
+    }
 
     var body: some View {
         NavigationView {
@@ -195,6 +223,20 @@ private struct NativeHome: View {
                                 .font(.headline).frame(maxWidth: .infinity)
                         }.buttonStyle(.borderedProminent).tint(.blue)
                     }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("闲鱼购买专区", systemImage: "bag.fill").font(.headline)
+                        Text("QQ等级加速代挂").font(.subheadline)
+                        Text("前往闲鱼商品页面购买，交易以闲鱼页面为准。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Button(action: openPurchase) {
+                            Label("立即前往闲鱼购买", systemImage: "arrow.up.right")
+                                .font(.headline)
+                                .foregroundStyle(Color.black)
+                                .padding(.vertical, 13)
+                                .frame(maxWidth: .infinity)
+                                .background(Color(red: 1, green: 0.88, blue: 0.23), in: Capsule())
+                        }.buttonStyle(.plain).disabled(openingPurchase)
+                    }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
                     VStack(alignment: .leading, spacing: 10) {
                         Label("系统公告", systemImage: "megaphone").font(.headline)
                         Text(status.announcement.isEmpty ? "暂无已获取的公告" : status.announcement)
@@ -214,6 +256,9 @@ private struct NativeHome: View {
             }
             .background(LinearGradient(colors: [.blue.opacity(0.13), .purple.opacity(0.08), Color(uiColor: .systemBackground)], startPoint: .topLeading, endPoint: .bottomTrailing))
             .navigationBarHidden(true)
+            .alert("无法打开购买链接", isPresented: $purchaseError) {
+                Button("确定", role: .cancel) {}
+            } message: { Text("请检查网络，或在闲鱼中打开商品分享链接。") }
         }.navigationViewStyle(.stack)
     }
 }
