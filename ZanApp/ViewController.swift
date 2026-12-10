@@ -315,6 +315,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private let updateFeedURL = URL(string: "https://update.qqniu.cn/v5.json")!
     private var remoteCSS: String? = UserDefaults.standard.string(forKey: "niu.remoteCSS.v5")
     private var checkingUpdate = false
+    private var lastAutomaticUpdateBuild: Int?
 
     private func applyRemoteStyle() {
         guard webView.url?.scheme == "https", webView.url?.host == Self.homeURL.host,
@@ -349,25 +350,41 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     self.applyRemoteStyle()
                 }
                 let currentBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 600
+                let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.0"
+                let notes = feed.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+                let displayNotes = notes.isEmpty ? "暂无详细更新说明。" : notes
                 guard feed.build > currentBuild else {
-                    if manual { self.updateMessage("已是最新版本", "当前构建 " + String(currentBuild)) }
+                    if manual {
+                        let details = feed.build == currentBuild ? "\n\n本版本更新内容：\n" + displayNotes : ""
+                        self.updateMessage("已是最新版本", "当前版本 V" + currentVersion + details)
+                    }
                     return
                 }
-                guard let manifest = feed.manifest, let url = URL(string: manifest),
-                      url.scheme == "https", url.host == self.updateFeedURL.host else {
-                    if manual { self.updateMessage("发现新版本 " + feed.version, "安装包尚未发布。") }
-                    return
-                }
+                if !manual && self.lastAutomaticUpdateBuild == feed.build { return }
                 guard let presenter = self.activeUpdatePresenter(), presenter.presentedViewController == nil else { return }
-                let alert = UIAlertController(title: "发现新版本 " + feed.version, message: feed.notes, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "稍后更新", style: .cancel))
-                alert.addAction(UIAlertAction(title: "立即更新", style: .default) { _ in
-                    var components = URLComponents()
-                    components.scheme = "itms-services"
-                    components.host = ""
-                    components.queryItems = [URLQueryItem(name: "action", value: "download-manifest"), URLQueryItem(name: "url", value: url.absoluteString)]
-                    if let installURL = components.url { UIApplication.shared.open(installURL) }
-                })
+                let installURL: URL? = {
+                    guard let manifest = feed.manifest, let url = URL(string: manifest),
+                          url.scheme == "https", url.host == self.updateFeedURL.host,
+                          url.user == nil, url.password == nil else { return nil }
+                    return url
+                }()
+                let availability = installURL == nil ? "\n\n安装包尚未开放，请等待正式安装通知。" : ""
+                let message = "当前版本 V" + currentVersion + "\n最新版本 V" + feed.version
+                    + "\n\n本次更新内容：\n" + displayNotes + availability
+                let alert = UIAlertController(title: "发现新版本 V" + feed.version, message: message, preferredStyle: .alert)
+                if let url = installURL {
+                    alert.addAction(UIAlertAction(title: "稍后更新", style: .cancel))
+                    alert.addAction(UIAlertAction(title: "立即更新", style: .default) { _ in
+                        var components = URLComponents()
+                        components.scheme = "itms-services"
+                        components.host = ""
+                        components.queryItems = [URLQueryItem(name: "action", value: "download-manifest"), URLQueryItem(name: "url", value: url.absoluteString)]
+                        if let installURL = components.url { UIApplication.shared.open(installURL) }
+                    })
+                } else {
+                    alert.addAction(UIAlertAction(title: "我知道了", style: .cancel))
+                }
+                self.lastAutomaticUpdateBuild = feed.build
                 presenter.present(alert, animated: true)
             }
         }.resume()
