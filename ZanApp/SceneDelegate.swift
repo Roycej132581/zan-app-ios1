@@ -2,6 +2,8 @@ import UIKit
 import SwiftUI
 import LocalAuthentication
 import Network
+import PhotosUI
+import ImageIO
 
 struct SupportConfiguration: Decodable {
     let enabled: Bool?
@@ -31,7 +33,18 @@ struct SupportConfiguration: Decodable {
 }
 
 final class NativeStatus: ObservableObject {
+    @Published private(set) var backgroundImage: UIImage? = WallpaperStore.load()
     @Published var online = false
+
+    func changeBackground(_ data: Data) throws {
+        guard let image = UIImage(data: data) else { throw WallpaperStore.Failure.invalidImage }
+        try WallpaperStore.save(data)
+        backgroundImage = image
+    }
+    func resetBackground() throws {
+        try WallpaperStore.remove()
+        backgroundImage = nil
+    }
     @Published var networkKnown = false
     @Published var announcement = ""
     @Published var releaseNotes = ""
@@ -236,6 +249,116 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UITabBarControllerDeleg
     func sceneDidDisconnect(_ scene: UIScene) { network.cancel() }
 }
 
+private enum WallpaperStore {
+    enum Failure: Error { case invalidImage }
+    private static func file() throws -> URL {
+        var folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("NativeWallpaper", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        return folder.appendingPathComponent("wallpaper.jpg")
+    }
+    static func load() -> UIImage? {
+        guard let url = try? file() else { return nil }
+        return UIImage(contentsOfFile: url.path)
+    }
+    static func save(_ data: Data) throws {
+        try data.write(to: file(), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+    static func remove() throws {
+        let url = try file()
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
+    static func prepare(_ url: URL) -> Data? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 2048
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: thumbnail).jpegData(compressionQuality: 0.85)
+    }
+}
+
+private struct WallpaperPicker: UIViewControllerRepresentable {
+    let onResult: (Result<Data, Error>?) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(onResult: onResult) }
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let onResult: (Result<Data, Error>?) -> Void
+        init(onResult: @escaping (Result<Data, Error>?) -> Void) { self.onResult = onResult }
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            guard let provider = results.first?.itemProvider else { onResult(nil); return }
+            let completion = onResult
+            provider.loadFileRepresentation(forTypeIdentifier: "public.image") { url, error in
+                let result: Result<Data, Error>
+                if let url = url, let data = WallpaperStore.prepare(url) {
+                    result = .success(data)
+                } else {
+                    result = .failure(error ?? WallpaperStore.Failure.invalidImage)
+                }
+                DispatchQueue.main.async { completion(result) }
+            }
+        }
+    }
+}
+
+private struct WallpaperControls: View {
+    @ObservedObject var status: NativeStatus
+    @State private var picking = false
+    @State private var showError = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button { picking = true } label: {
+                Label("自定义背景图片", systemImage: "photo.on.rectangle.angled")
+            }.buttonStyle(.borderless)
+            if status.backgroundImage != nil {
+                Button {
+                    do { try status.resetBackground() } catch { showError = true }
+                } label: {
+                    Label("恢复默认背景", systemImage: "arrow.counterclockwise")
+                }.buttonStyle(.borderless)
+            }
+        }
+        .sheet(isPresented: $picking) {
+            WallpaperPicker { result in
+                picking = false
+                guard let result = result else { return }
+                do { try status.changeBackground(result.get()) } catch { showError = true }
+            }.interactiveDismissDisabled()
+        }
+        .alert("无法更换背景", isPresented: $showError) {
+            Button("确定", role: .cancel) {}
+        } message: { Text("请重新选择图片或检查设备存储空间。") }
+    }
+}
+
+private struct WallpaperBackground: View {
+    let image: UIImage?
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                LinearGradient(colors: [.blue.opacity(0.13), .purple.opacity(0.08), Color(uiColor: .systemBackground)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                if let image = image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                    Color(uiColor: .systemBackground).opacity(0.52)
+                }
+            }
+        }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 private struct GlassPanel: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
@@ -282,6 +405,8 @@ private struct NativeHome: View {
                         Spacer()
                         Image(systemName: "cloud.sun.fill").font(.system(size: 38)).foregroundStyle(.blue)
                     }.padding(.top, 8)
+                    WallpaperControls(status: status)
+                        .padding(16).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
                     VStack(alignment: .leading, spacing: 12) {
                         Label("闲鱼购买专区", systemImage: "bag.fill").font(.headline)
                         Text("QQ等级加速代挂").font(.subheadline)
@@ -325,7 +450,7 @@ private struct NativeHome: View {
                     Text("业务数据以网站实际显示为准").font(.footnote).foregroundStyle(.secondary)
                 }.padding(20)
             }
-            .background(LinearGradient(colors: [.blue.opacity(0.13), .purple.opacity(0.08), Color(uiColor: .systemBackground)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .background(WallpaperBackground(image: status.backgroundImage))
             .navigationBarHidden(true)
             .alert("无法打开购买链接", isPresented: $purchaseError) {
                 Button("确定", role: .cancel) {}
@@ -469,11 +594,12 @@ private struct NativeSettings: View {
                         Image(systemName: "person.crop.circle.fill").font(.system(size: 44)).foregroundStyle(.blue)
                         VStack(alignment: .leading) {
                             Text("牛哞哞云").font(.headline)
-                            Text("V6.3 原生混合版").font(.subheadline).foregroundStyle(.secondary)
+                            Text("V6.4 原生混合版").font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
                 }
                 Section(header: Text("外观与安全")) {
+                    WallpaperControls(status: status)
                     Picker("界面外观", selection: $theme) {
                         Text("跟随系统").tag("system")
                         Text("浅色").tag("light")
@@ -510,7 +636,7 @@ private struct LabeledVersion: View {
         HStack {
             Text("当前版本")
             Spacer()
-            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.3").foregroundStyle(.secondary)
+            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.4").foregroundStyle(.secondary)
         }
     }
 }
