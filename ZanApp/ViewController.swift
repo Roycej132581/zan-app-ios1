@@ -648,21 +648,37 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             guard let dialog = dialog else { return }
             let mb = Double(received) / 1_048_576
             if total > 0 {
-                let percent = min(100, Int(Double(received) / Double(total) * 100))
-                dialog.message = String(format: "%d%% · %.1f / %.1f MB", percent, mb, Double(total) / 1_048_576)
+                if received >= total {
+                    dialog.message = "正在校验安装包…"
+                } else {
+                    let percent = Int(Double(received) / Double(total) * 100)
+                    dialog.message = String(format: "%d%% · %.1f / %.1f MB", percent, mb, Double(total) / 1_048_576)
+                }
             } else {
                 dialog.message = String(format: "已下载 %.1f MB", mb)
             }
         }
         download.onFinish = { [weak self, weak presenter, weak dialog, weak download] result in
-            guard let self = self, let download = download, self.ipaDownload === download else { return }
+            let removeSharedFile = {
+                if case .success(let file) = result {
+                    IPAUpdateDownload.removeSharedFile(file)
+                }
+            }
+            guard let self = self, let download = download, self.ipaDownload === download else {
+                removeSharedFile()
+                return
+            }
             self.ipaDownload = nil
             let showResult = {
                 guard let presenter = presenter, presenter.viewIfLoaded?.window != nil,
-                      presenter.presentedViewController == nil else { return }
+                      presenter.presentedViewController == nil else {
+                    removeSharedFile()
+                    return
+                }
                 switch result {
                 case .success(let file):
                     let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+                    sheet.completionWithItemsHandler = { _, _, _, _ in removeSharedFile() }
                     sheet.popoverPresentationController?.sourceView = presenter.view
                     sheet.popoverPresentationController?.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
                     presenter.present(sheet, animated: true)
@@ -677,7 +693,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 dialog.dismiss(animated: true, completion: showResult)
             } else { showResult() }
         }
-        presenter.present(dialog, animated: true) { download.start() }
+        presenter.present(dialog, animated: true) { [weak self] in
+            guard self?.ipaDownload === download else { return }
+            download.start()
+        }
     }
 
     private func activeUpdatePresenter() -> UIViewController? {
@@ -867,6 +886,7 @@ private final class IPAUpdateDownload: NSObject, URLSessionDownloadDelegate {
     private let maxBytes: Int64 = 500 * 1_048_576
     private var session: URLSession?
     private var task: URLSessionDownloadTask?
+    private var lastProgressAt = -Double.infinity
     var onProgress: ((Int64, Int64) -> Void)?
     var onFinish: ((Result<URL, Error>) -> Void)?
 
@@ -896,6 +916,10 @@ private final class IPAUpdateDownload: NSObject, URLSessionDownloadDelegate {
         session?.invalidateAndCancel()
     }
 
+    static func removeSharedFile(_ file: URL) {
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
@@ -914,6 +938,10 @@ private final class IPAUpdateDownload: NSObject, URLSessionDownloadDelegate {
             downloadTask.cancel()
             return
         }
+        let now = ProcessInfo.processInfo.systemUptime
+        let reachedExpectedSize = totalBytesExpectedToWrite > 0 && totalBytesWritten >= totalBytesExpectedToWrite
+        guard reachedExpectedSize || now - lastProgressAt >= 0.2 else { return }
+        lastProgressAt = now
         DispatchQueue.main.async { [weak self] in self?.onProgress?(totalBytesWritten, totalBytesExpectedToWrite) }
     }
 
@@ -955,10 +983,22 @@ private final class IPAUpdateDownload: NSObject, URLSessionDownloadDelegate {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: nil)
             let safeVersion = version.range(of: #"^[0-9]+(?:\.[0-9]+){1,3}$"#, options: .regularExpression) != nil && version.count <= 24 ? version : String(build)
             let file = directory.appendingPathComponent("niuniu-\(safeVersion).ipa")
-            try fm.moveItem(at: location, to: file)
+            do {
+                try fm.moveItem(at: location, to: file)
+            } catch {
+                try? fm.removeItem(at: directory)
+                throw error
+            }
             result = .success(file)
         } catch { result = .failure(error) }
-        DispatchQueue.main.async { [weak self] in self?.onFinish?(result) }
+        let completion = onFinish
+        DispatchQueue.main.async {
+            if let completion = completion {
+                completion(result)
+            } else if case .success(let file) = result {
+                Self.removeSharedFile(file)
+            }
+        }
         session.finishTasksAndInvalidate()
     }
 
