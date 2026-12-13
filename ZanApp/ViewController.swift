@@ -116,7 +116,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
             UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
-            UIAction(title: "启用 V7.7 重构界面并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
+            UIAction(title: "启用 V7.8 重构界面并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
             UIAction(title: remoteStyleEnabled ? "关闭远程网页样式" : "启用远程网页样式", image: UIImage(systemName: "paintbrush")) { [weak self] _ in self?.toggleRemoteWebStyle() },
             UIAction(title: "网页布局诊断报告", image: UIImage(systemName: "stethoscope")) { [weak self] _ in self?.showWebDiagnostics() },
             UIAction(title: "检查更新", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.checkUpdate(manual: true) },
@@ -482,6 +482,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         '[data-niu76="qq-details"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:0 !important;border-radius:14px !important;}',
         'html[data-niu-light76] [data-niu76="qq-details"],html[data-niu-light76] [data-niu76="computer-row"] {background-color:#f7f8f8 !important;border-color:#e8edeb !important;}',
         '[data-niu76="qq-details"] > * {min-width:0 !important;box-sizing:border-box !important;}',
+        'html[data-niu-light76] [data-niu76="qq-card"] {background-color:#fff !important;background-image:none !important;border:1px solid #e5ece8 !important;border-radius:20px !important;margin-block:10px !important;overflow:hidden !important;}',
+        '[data-niu76="qq-card"] [data-niu76="qq-details"] {display:grid !important;grid-template-columns:minmax(0,1fr) !important;gap:0 !important;margin-block:8px !important;padding:2px 10px !important;}',
+        '[data-niu76="qq-detail-row"] {display:flex !important;flex-direction:row !important;align-items:center !important;justify-content:space-between !important;gap:10px !important;min-height:36px !important;height:auto !important;padding:6px 0 !important;border:0 !important;box-sizing:border-box !important;min-width:0 !important;}',
+        'html[data-niu-light76] [data-niu76="qq-detail-row"] {background-color:transparent !important;border-bottom:1px solid #e9eeec !important;}',
+        '[data-niu76="qq-detail-row"]:last-child {border-bottom:0 !important;}',
+        '[data-niu76="qq-detail-row"] > * {min-width:0 !important;max-width:68%;margin-block:0 !important;overflow-wrap:anywhere;}',
+        '[data-niu76="qq-card"] [data-niu76="qq-actions"] {gap:8px !important;margin-top:8px !important;}',
+        '[data-niu76="qq-card"] [data-niu76="qq-actions"] > * {min-height:44px !important;box-shadow:none !important;}',
+        '[data-niu76="qq-card"] [data-niu76="computer-row"] {border-radius:12px !important;min-height:40px !important;margin-block:6px !important;}',
         '[data-niu76="qq-actions"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px !important;}',
         '[data-niu76="qq-actions"] > *,[data-niu76="header-actions"] > * {width:auto !important;min-width:0 !important;min-height:44px !important;border-radius:14px !important;}',
         '[data-niu76="header-actions"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px !important;}',
@@ -586,10 +595,43 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             const pair=(kids,a,b)=>kids.length===2&&kids.some(k=>label(k)===a)&&kids.some(k=>label(k)===b);
             if(page==='qq'){
               select((t,e)=>t.includes('云端代挂')&&t.includes('找回QQ')&&t.includes('添加QQ')&&t.length<150,'page-header');
-              select((t,e)=>['分类','登录节点','协议','到期'].every(x=>t.includes(x))&&(t.includes('补挂')||t.includes('登录'))&&(t.includes('电脑离线')||t.includes('电脑在线'))&&t.length<420&&e.getBoundingClientRect().height>160,'qq-card');
-              select((t,e)=>['分类','登录节点','协议','到期'].every(x=>t.includes(x))&&!t.includes('电脑离线')&&!t.includes('电脑在线')&&t.length<170&&children(e).length===4,'qq-details');
               select((t,e)=>(t.includes('电脑离线')||t.includes('电脑在线'))&&t.includes('登录电脑')&&t.length<45,'computer-row');
               for(const e of areas){const kids=children(e);if(pair(kids,'找回QQ','添加QQ'))map.set(e,'header-actions');else if(pair(kids,'补挂','下线')||pair(kids,'登录','二次登录'))map.set(e,'qq-actions');}
+              const actions=Array.from(map.entries()).filter(([,k])=>k==='qq-actions').map(([e])=>e);
+              const computers=Array.from(map.entries()).filter(([,k])=>k==='computer-row').map(([e])=>e);
+              const fields=['分类','登录节点','协议','到期'];
+              const hasFields=e=>fields.filter(k=>label(e).includes(k)).length>=3;
+              const trace=[];
+              for(const action of actions){
+                let card=null,chosenDepth=-1,trail=[];
+                let e=action.parentElement;
+                for(let depth=0;e&&e!==body&&e!==document.documentElement&&depth<10;depth++,e=e.parentElement){
+                  const n=actions.filter(k=>e.contains(k)).length;
+                  if(n>1)break;
+                  const r=e.getBoundingClientRect(),c=getComputedStyle(e);
+                  const pc=computers.filter(k=>e.contains(k)).length;
+                  const fieldCount=fields.filter(k=>label(e).includes(k)).length;
+                  if(trail.length<7)trail.push([Math.round(r.width),Math.round(r.height),fieldCount,pc]);
+                  if(n===1&&pc===1&&fieldCount>=3&&r.width>=innerWidth*.60&&r.height>=120&&!protectedArea(e)){
+                    card=e;chosenDepth=depth;
+                    // Prefer the nearest enclosing rounded card; climb only while it is still this single account.
+                    if(parseFloat(c.borderTopLeftRadius)>=10)break;
+                  }
+                }
+                if(trace.length<2)trace.push({depth:chosenDepth,ancestors:trail});
+                if(!card)continue;
+                map.set(card,'qq-card');
+                const info=Array.from(card.querySelectorAll('div,section,dl,ul,table')).filter(k=>{
+                  if(!visible(k)||protectedArea(k)||!hasFields(k)||actions.some(a=>k.contains(a))||computers.some(a=>k.contains(a)))return false;
+                  const kids=children(k);
+                  if(kids.length!==4)return false;
+                  const match=kids.map(x=>fields.filter(v=>label(x).includes(v)));
+                  return match.every(x=>x.length===1)&&new Set(match.map(x=>x[0])).size===4;
+                });
+                const details=info.find(k=>!info.some(o=>o!==k&&k.contains(o)));
+                if(details){map.set(details,'qq-details');children(details).forEach(k=>map.set(k,'qq-detail-row'));}
+              }
+              window.__niuLayoutStats77.qqAnchorTrace=trace;
             }
             if(page==='like'){
               select((t,e)=>t.includes('秒赞助手')&&t.includes('添加QQ')&&!t.includes('暂无秒赞账号')&&t.length<70,'page-header');
@@ -687,6 +729,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         'layout_page='+String(stats.page||'unknown'),
         'layout_matches='+JSON.stringify(stats.counts||{}),
         'layout_grid='+String(computed?computed.display:'none')+' columns='+String(computed?computed.gridTemplateColumns:'none'),
+        'qq_anchor_trace='+JSON.stringify(stats.page==='qq'?(stats.qqAnchorTrace||[]):[]),
+        'qq_card_sizes='+JSON.stringify(Array.from(document.querySelectorAll('[data-niu76="qq-card"]')).slice(0,6).map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.width),Math.round(r.height)];})),
+        'qq_detail_columns='+JSON.stringify(Array.from(document.querySelectorAll('[data-niu76="qq-details"]')).slice(0,6).map(e=>getComputedStyle(e).gridTemplateColumns)),
         'remote_style_present='+String(!!remote)
       ].join('\n');
     })();
