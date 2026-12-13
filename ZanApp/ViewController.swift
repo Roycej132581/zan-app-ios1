@@ -116,8 +116,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
             UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
-            UIAction(title: "启用 V7.8 重构界面并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
+            UIAction(title: "启用 V7.9 独立界面并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
             UIAction(title: remoteStyleEnabled ? "关闭远程网页样式" : "启用远程网页样式", image: UIImage(systemName: "paintbrush")) { [weak self] _ in self?.toggleRemoteWebStyle() },
+            UIAction(title: "重新显示独立工作台", image: UIImage(systemName: "rectangle.3.group")) { [weak self] _ in self?.showIndependentStudio() },
             UIAction(title: "网页布局诊断报告", image: UIImage(systemName: "stethoscope")) { [weak self] _ in self?.showWebDiagnostics() },
             UIAction(title: "检查更新", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.checkUpdate(manual: true) },
             UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.sharePage() }
@@ -137,7 +138,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         controller.removeAllUserScripts()
         controller.addUserScript(WKUserScript(source: Self.legacyRouteCleanup, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         guard !compatibilityMode else { return }
-        for script in [Self.loginAutofillScript, Self.glassScript] {
+        for script in [Self.loginAutofillScript, Self.glassScript, Self.independentStudioScript] {
             controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
     }
@@ -441,11 +442,167 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         present(activity, animated: true)
     }
 
+    private func showIndependentStudio() {
+        guard !compatibilityMode else { restoreStyledHome(); return }
+        webView.evaluateJavaScript(Self.independentStudioScript) { [weak self] _, _ in
+            self?.webView.evaluateJavaScript("if(window.__niuStudio79Open)window.__niuStudio79Open()", completionHandler: nil)
+        }
+    }
+
+    private static let independentStudioScript = #"""
+    (() => {
+      if(location.origin!=='https://zan.78dgw.cn'||window.__niuStudio79)return;
+      window.__niuStudio79=true;
+      const names={home:'首页',qq:'QQ',like:'秒赞',shop:'商城',profile:'我的'};
+      const subtitles={home:'云端工作台',qq:'账号管理',like:'秒赞助手',shop:'服务商城',profile:'个人中心'};
+      const tabs=['首页','QQ','秒赞','商城','我的'];
+      const icons={home:'⌂',qq:'▤',like:'♡',shop:'▣',profile:'◉'};
+      const catalog={
+        home:[['添加QQ','＋'],['购买商品','▣'],['佣金记录','▤'],['提现管理','↗'],['系统消息','♧'],['卡密兑换','◇'],['卡密生成','▧'],['幸运抽奖','☆'],['VIP等级','♔'],['推广链接','↗'],['帮助中心','？'],['抖音火花','✧']],
+        profile:[['余额充值','＋'],['佣金记录','▤'],['交易记录','▧'],['提现管理','↗'],['卡密兑换','◇'],['我的卡密','▣']],
+        qq:[['找回QQ','↶'],['添加QQ','＋']],like:[['添加QQ','＋']],shop:[]
+      };
+      const css=[
+        ':host{all:initial;position:fixed;inset:0;z-index:2147483000;display:block;background:#f5f6f7;color:#17231f;font:15px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;isolation:isolate;}',
+        ':host([hidden]){display:none!important;} *{box-sizing:border-box;} button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;}',
+        '.shell{height:100%;display:flex;flex-direction:column;background:linear-gradient(150deg,#fff,#f4f6f5 65%);}',
+        '.top{padding:15px 18px 12px;display:flex;justify-content:space-between;align-items:center;background:#ffffffeb;border-bottom:1px solid #e8ecea;}',
+        '.brand{font-size:10px;letter-spacing:2px;color:#397264;font-weight:700;}.top h1{font-size:24px;margin:4px 0 0;letter-spacing:-.5px;}',
+        '.back{background:#f2f5f4;border:0;border-radius:18px;padding:10px 12px;font-size:12px;min-height:44px;}',
+        '.main{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:16px 16px 30px;-webkit-overflow-scrolling:touch;}',
+        '.hero{background:white;border:1px solid #e8ecea;border-radius:24px;padding:20px;margin-bottom:16px;box-shadow:0 5px 22px #243e3110;}',
+        '.hero .eyebrow{font-size:11px;letter-spacing:1.5px;color:#397264;font-weight:700;}.hero h2{font-size:23px;margin:8px 0;}.muted{color:#63746e;font-size:13px;line-height:1.5;}',
+        '.section{margin:20px 0 10px;font-size:16px;font-weight:700;}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;}',
+        '.tile{display:flex;align-items:center;gap:10px;min-height:64px;padding:12px;text-align:left;background:#fff;border:1px solid #e5ebe8;border-radius:17px;box-shadow:0 2px 8px #243e3107;}',
+        '.sym{display:grid;place-items:center;flex:0 0 34px;height:34px;border-radius:11px;background:#eaf3ef;color:#236251;font-size:19px;font-weight:600;}.tile span:last-child{min-width:0;overflow-wrap:anywhere;}',
+        '.card{background:#fff;border:1px solid #e4eae7;border-radius:20px;padding:16px;margin:10px 0;box-shadow:0 3px 12px #243e3108;}',
+        '.card h3{margin:0 0 8px;font-size:16px;}.row{padding:11px 0;border-top:1px solid #edf0ee;font-size:13px;line-height:1.45;overflow-wrap:anywhere;}',
+        '.primary{border:0;border-radius:13px;min-height:44px;width:100%;background:#235d4e;color:white;font-weight:650;margin-top:12px;padding:10px;}',
+        '.secondary{border:1px solid #dce6e1;border-radius:13px;min-height:44px;width:100%;background:white;color:#235d4e;margin-top:8px;padding:10px;}',
+        '.nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:0 10px 8px;padding:6px;background:#fffffff2;border:1px solid #e0e8e4;border-radius:25px;box-shadow:0 6px 24px #243e3115;}',
+        '.nav button{display:grid;place-items:center;gap:2px;border:0;background:transparent;min-height:48px;border-radius:19px;font-size:11px;}.nav b{font-size:20px;line-height:1;font-weight:500;}.nav .active{background:#e6f1ec;color:#205746;font-weight:700;}',
+        '.foot{padding:0 8px 4px;font-size:10px;text-align:center;color:#65766e;}'
+      ].join('\n');
+      let host=null,root=null,lastPage='',dismissedPage='',lastSignature='',timer=0;
+      const state={page:'unknown',visible:false,sourceCards:0,renderedCards:0,knownEntries:0,navAvailable:0};
+      window.__niuStudio79State=state;
+      const norm=t=>(t||'').replace(/\s+/g,'').trim();
+      const label=e=>norm(e.innerText||e.textContent);
+      const visible=e=>{const r=e.getBoundingClientRect(),c=getComputedStyle(e);return r.width>10&&r.height>10&&c.visibility!=='hidden'&&c.display!=='none';};
+      const protectedArea=e=>!!e.closest('form,[role="dialog"],[aria-modal="true"],[contenteditable="true"]');
+      function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;}
+      function button(cls,text,fn){const e=el('button',cls,text);e.type='button';e.addEventListener('click',fn);return e;}
+      function hide(){if(host)host.hidden=true;state.visible=false;}
+      function showOriginal(scrollTarget){
+        dismissedPage=lastPage;hide();
+        if(scrollTarget&&scrollTarget.isConnected){try{scrollTarget.scrollIntoView({block:'center',behavior:'smooth'});}catch(_){}}
+      }
+      window.__niuStudio79Open=()=>{dismissedPage='';lastSignature='';schedule();};
+      function candidates(text,navOnly){
+        const nodes=Array.from(document.querySelectorAll('a,button,[role="button"],div,span,li')).filter(e=>e!==host&&!protectedArea(e)&&visible(e)&&label(e)===text);
+        const exact=nodes.filter(e=>!nodes.some(k=>k!==e&&e.contains(k)));
+        if(navOnly){
+          const group=Array.from(document.querySelectorAll('nav,footer,[role="tablist"],[data-niu76="bottom"],div')).filter(e=>{
+            if(!visible(e)||protectedArea(e))return false;
+            const r=e.getBoundingClientRect(),kids=Array.from(e.children).filter(visible);
+            return kids.length===5&&tabs.every(t=>kids.some(k=>label(k)===t))&&r.height<150&&r.width>innerWidth*.55&&r.bottom>=innerHeight-150;
+          }).sort((a,b)=>a.getBoundingClientRect().height-b.getBoundingClientRect().height);
+          if(group.length)return Array.from(group[0].children).filter(e=>visible(e)&&label(e)===text);
+          return [];
+        }
+        return exact;
+      }
+      function navigate(page){
+        if(page===lastPage)return;
+        const list=candidates(names[page],true);
+        hide();
+        // Only replay a uniquely identified original bottom navigation tab in response to a user tap.
+        // Never synthesize transactions, login, or account operations.
+        if(list.length===1){dismissedPage=lastPage;list[0].click();setTimeout(schedule,350);}
+        else{dismissedPage=lastPage;}
+      }
+      function approvedText(e,kind){
+        // Do not read passwords, input values, cookies, tokens, HTML or network requests.
+        // Only local, bounded visible card titles; all business operations remain on the source page.
+        if(kind==='qq-card'){
+          const rows=Array.from(e.querySelectorAll('[data-niu76="qq-detail-row"]')).filter(visible);
+          return rows.map(r=>(r.innerText||'').trim().replace(/\s+/g,' ')).filter(t=>t.length>0&&t.length<=120&&/分类|分组|节点|协议|到期|有效期/.test(t)).slice(0,4);
+        }
+        if(kind==='shop-product'){
+          const t=(e.innerText||'').trim().split(/\n+/).map(x=>x.trim()).filter(Boolean);
+          return t.filter(x=>x!=='购买'&&x.length<=100).slice(0,5);
+        }
+        return [];
+      }
+      function scan(){
+        if(!document.body)return;
+        const stats=window.__niuLayoutStats77||{};
+        const page=stats.page;
+        const modal=Array.from(document.querySelectorAll('[aria-modal="true"],[role="dialog"],input[type="password"]')).some(visible);
+        if(!names[page]||modal){hide();lastPage='';lastSignature='';state.page='unknown';return;}
+        const kind=page==='qq'?'qq-card':page==='shop'?'shop-product':null;
+        const cards=kind?Array.from(document.querySelectorAll('[data-niu76="'+kind+'"]')).filter(visible):[];
+        const actions=(catalog[page]||[]).map(([t,i])=>({t,i,target:candidates(t,false)[0]})).filter(x=>x.target);
+        // If the existing page did not expose reliable anchors, leave it visible.
+        const counts=stats.counts||{};
+        const reliable=page==='qq'?((counts['header-actions']||0)>0&&(cards.length>0||(counts['qq-actions']||0)===0)):page==='shop'?cards.length>0:page==='home'?actions.length>=6:page==='profile'?(counts['fund-grid']||0)>0:page==='like'?actions.length>0:false;
+        state.page=page;state.sourceCards=cards.length;state.knownEntries=actions.length;
+        state.navAvailable=tabs.filter(t=>candidates(t,true).length===1).length;
+        if(page!==lastPage){dismissedPage='';lastSignature='';lastPage=page;}
+        if(!reliable||dismissedPage===page){hide();return;}
+        const data=cards.map(e=>approvedText(e,kind));
+        const signature=JSON.stringify([page,actions.map(a=>a.t),data,state.navAvailable]);
+        if(!host){
+          host=el('div');host.id='niu-studio-79';host.hidden=true;root=host.attachShadow({mode:'open'});document.body.appendChild(host);
+        }
+        if(signature!==lastSignature){
+          const oldMain=root.querySelector('.main'),oldScroll=oldMain?oldMain.scrollTop:0;
+          const sheet=el('style','',css),shell=el('div','shell'),top=el('header','top'),brand=el('div');
+          brand.append(el('div','brand','NIUNIU · STUDIO'),el('h1','',subtitles[page]));
+          top.append(brand,button('back','原网页操作',()=>showOriginal()));
+          const main=el('main','main'),hero=el('section','hero');
+          hero.append(el('div','eyebrow','NIUNIU CLOUD'),el('h2','',page==='home'?'欢迎使用牛哞哞云':subtitles[page]),el('div','muted','独立白色工作台 · 数据来自当前网页'));
+          if(kind)hero.append(el('div','section',cards.length+' 个已识别'+(page==='qq'?'账号':'商品')));
+          if(page==='like')hero.append(el('div','muted','账号状态与具体操作请查看原网页。'));
+          main.append(hero);
+          if(actions.length){
+            main.append(el('div','section',page==='profile'?'资金与服务':'快捷入口'));
+            const grid=el('div','grid');
+            for(const a of actions){const b=button('tile','',()=>showOriginal(a.target));b.append(el('span','sym',a.i),el('span','',a.t));grid.append(b);}
+            main.append(grid);
+          }
+          if(cards.length){
+            main.append(el('div','section',page==='qq'?'账号列表':'服务套餐'));
+            for(let i=0;i<cards.length;i++){
+              const card=el('article','card');card.append(el('h3','',page==='qq'?'账号 '+(i+1):'套餐 '+(i+1)));
+              for(const line of data[i])card.append(el('div','row',line));
+              card.append(button('secondary',page==='qq'?'查看并管理账号':'查看商品详情',()=>showOriginal(cards[i])));
+              main.append(card);
+            }
+          }
+          if(page==='profile')main.append(button('primary','查看完整个人中心',()=>showOriginal()));
+          if(page==='like')main.append(button('primary','查看秒赞账号与任务',()=>showOriginal()));
+          main.append(el('div','muted','测试版：业务操作在原网页中完成。未识别的内容不会被模拟或替换。'));
+          const nav=el('nav','nav');
+          for(const p of Object.keys(names)){const b=button(p===page?'active':'','',()=>navigate(p));b.append(el('b','',icons[p]),el('span','',names[p]));nav.append(b);}
+          shell.append(top,main,nav,el('div','foot','V7.9 · 独立界面测试'));
+          root.replaceChildren(sheet,shell);main.scrollTop=oldScroll;lastSignature=signature;
+        }
+        state.renderedCards=cards.length;host.hidden=false;state.visible=true;
+      }
+      function schedule(){if(timer)return;timer=setTimeout(()=>{timer=0;try{scan();}catch(_){hide();state.error=true;}},250);}
+      const observer=new MutationObserver(records=>{if(records.some(r=>r.target!==host))schedule();});
+      observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['class','style','hidden','data-niu76','aria-modal']});
+      addEventListener('pageshow',schedule);addEventListener('resize',schedule);setTimeout(schedule,400);
+    })();
+    """#
+
     private func applyGlassTheme() {
         guard !compatibilityMode else { return }
         webView.evaluateJavaScript(Self.glassScript) { [weak self] _, error in
             if error != nil { self?.recordWebEvent("layout_evaluation_error") }
         }
+        webView.evaluateJavaScript(Self.independentStudioScript, completionHandler: nil)
         applyRemoteStyle()
     }
 
@@ -786,6 +943,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         'layout_known_quick_labels='+String(stats.knownQuickLabels||0),
         'layout_page='+String(stats.page||'unknown'),
         'layout_matches='+JSON.stringify(stats.counts||{}),
+        'independent_ui='+JSON.stringify(window.__niuStudio79State||{}),
         'layout_actual='+JSON.stringify(actual),
         'layout_grid='+String(computed?computed.display:'none')+' columns='+String(computed?computed.gridTemplateColumns:'none'),
         'qq_anchor_trace='+JSON.stringify(stats.page==='qq'?(stats.qqAnchorTrace||[]):[]),
