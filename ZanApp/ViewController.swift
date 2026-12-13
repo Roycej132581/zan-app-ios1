@@ -16,7 +16,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private let diagnosticsKey = "niu.web.diagnostics.v73"
     private let migrationKey = "niu.web.migration.v73"
     // Disable remote CSS by default in this comparison build. Native remote configuration is unaffected.
-    private var remoteStyleEnabled = UserDefaults.standard.bool(forKey: "niu.web.remoteStyleEnabled.v73")
+    private var remoteStyleEnabled = UserDefaults.standard.bool(forKey: "niu.web.remoteStyleEnabled.v77")
     // A bounded recovery attempt only for a safe GET of the business homepage.
     private var compatibilityMode = UserDefaults.standard.bool(forKey: "niu.web.compatibilityMode.v71")
     private var attemptedHomeRecovery = false
@@ -116,9 +116,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
             UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
-            UIAction(title: "启用 V7.6 重构界面并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
+            UIAction(title: "启用 V7.7 重构界面并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
             UIAction(title: remoteStyleEnabled ? "关闭远程网页样式" : "启用远程网页样式", image: UIImage(systemName: "paintbrush")) { [weak self] _ in self?.toggleRemoteWebStyle() },
-            UIAction(title: "白屏诊断报告", image: UIImage(systemName: "stethoscope")) { [weak self] _ in self?.showWebDiagnostics() },
+            UIAction(title: "网页布局诊断报告", image: UIImage(systemName: "stethoscope")) { [weak self] _ in self?.showWebDiagnostics() },
             UIAction(title: "检查更新", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.checkUpdate(manual: true) },
             UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.sharePage() }
         ])
@@ -168,13 +168,21 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
 
     private func showWebDiagnostics() {
+        let probe = Self.layoutDiagnosticScript
+        webView.evaluateJavaScript(probe) { [weak self] result, error in
+            let details = (result as? String) ?? (error == nil ? "layout_probe_no_result" : "layout_probe_failed")
+            DispatchQueue.main.async { self?.presentWebDiagnostics(layout: details) }
+        }
+    }
+
+    private func presentWebDiagnostics(layout: String) {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
         let mode = compatibilityMode ? "compatibility" : "styled"
         let css = remoteStyleEnabled ? "on" : "off"
         let events = UserDefaults.standard.stringArray(forKey: diagnosticsKey) ?? []
-        let report = (["NIUNIU Web Diagnostics", "App " + version + " (" + build + ")", "iOS " + UIDevice.current.systemVersion, "mode=" + mode + " remoteCSS=" + css] + events).joined(separator: "\n")
-        let alert = UIAlertController(title: "白屏诊断报告", message: report, preferredStyle: .alert)
+        let report = (["NIUNIU Web Diagnostics", "App " + version + " (" + build + ")", "iOS " + UIDevice.current.systemVersion, "mode=" + mode + " remoteCSS=" + css, layout] + events).joined(separator: "\n")
+        let alert = UIAlertController(title: "网页布局诊断报告", message: report, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "复制诊断报告", style: .default) { _ in
             UIPasteboard.general.string = report
         })
@@ -189,7 +197,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private func toggleRemoteWebStyle() {
         remoteStyleEnabled.toggle()
-        UserDefaults.standard.set(remoteStyleEnabled, forKey: "niu.web.remoteStyleEnabled.v73")
+        UserDefaults.standard.set(remoteStyleEnabled, forKey: "niu.web.remoteStyleEnabled.v77")
         if !remoteStyleEnabled {
             remoteCSS = nil
             UserDefaults.standard.removeObject(forKey: "niu.remoteCSS.v5")
@@ -435,7 +443,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private func applyGlassTheme() {
         guard !compatibilityMode else { return }
-        webView.evaluateJavaScript(Self.glassScript, completionHandler: nil)
+        webView.evaluateJavaScript(Self.glassScript) { [weak self] _, error in
+            if error != nil { self?.recordWebEvent("layout_evaluation_error") }
+        }
         applyRemoteStyle()
     }
 
@@ -443,6 +453,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     (() => {
       if (location.origin !== 'https://zan.78dgw.cn' || window.__niuLayout76) return;
       window.__niuLayout76 = true;
+      window.__niuLayoutStats77 = {state:"started",scans:0};
       const style = document.createElement('style');
       style.id = 'niu-layout-76';
       style.textContent = [
@@ -451,6 +462,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         '[data-niu76="top"] {background-color:rgba(255,255,255,.94) !important;border-color:rgba(26,40,36,.08) !important;}',
         '[data-niu76="quick-grid"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;grid-auto-rows:auto !important;gap:8px !important;align-items:stretch !important;}',
         '[data-niu76="quick-item"] {display:flex !important;flex-direction:row !important;align-items:center !important;justify-content:flex-start !important;gap:8px !important;text-align:left !important;min-width:0 !important;width:auto !important;max-width:none !important;min-height:52px !important;height:auto !important;padding:8px 10px !important;box-sizing:border-box !important;border:1px solid #edf0ef !important;border-radius:15px !important;background:#f7f9f8 !important;box-shadow:none !important;font-size:13px !important;line-height:1.3 !important;}',
+        'html:not([data-niu-light76]) [data-niu76="quick-item"] {background:transparent !important;border-color:rgba(255,255,255,.15) !important;}',
+        'html:not([data-niu-light76]) [data-niu76="bottom"] {background:rgba(30,30,32,.96) !important;border-color:rgba(255,255,255,.15) !important;}',
         '[data-niu76="quick-item"] > * {margin:0 !important;min-width:0;}',
         '[data-niu76="quick-icon"] {flex:0 0 32px !important;width:32px !important;height:32px !important;min-width:32px !important;min-height:0 !important;border-radius:10px !important;display:flex !important;align-items:center !important;justify-content:center !important;}',
         '[data-niu76="quick-icon"] svg {width:19px !important;height:19px !important;}',
@@ -487,17 +500,18 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           const fg=rgb(getComputedStyle(body).color);
           const light = bg ? Math.min(...bg)>190 : !!fg && Math.max(...fg)<140;
           document.documentElement.toggleAttribute('data-niu-light76',light);
-          if(light) {
-            const nodes=Array.from(body.querySelectorAll('div,section,article,nav,header,footer,[role="tablist"],[role="dialog"]')).slice(0,2200);
+          {
+            const nodes=Array.from(body.querySelectorAll('div,section,article,nav,header,footer,ul,ol,main,[role="tablist"],[role="dialog"]')).slice(0,3000);
             // Match direct children, not replacement HTML: framework state and existing listeners remain attached.
             for(const e of nodes) {
               if(!visible(e)||protectedArea(e))continue;
               const kids=children(e);
               if(kids.length>=6&&kids.length<=16){
                 const labels=kids.map(label), hits=labels.filter(x=>quick.includes(x));
-                if(hits.length>=6 && new Set(hits).size===hits.length && hits.length===kids.length) {
+                if(hits.length>=6 && new Set(hits).size===hits.length && hits.length>=kids.length-2) {
                   mark(map,e,'quick-grid');
                   for(const k of kids) {
+                    if(!quick.includes(label(k))) continue;
                     mark(map,k,'quick-item');
                     const parts=children(k);
                     if(parts.length===2) {
@@ -517,8 +531,25 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               }
               if(kids.length===2&&kids.some(k=>label(k)==='登录')&&kids.some(k=>label(k)==='二次登录'))mark(map,e,'account-actions');
             }
+            // A second pass locates the nearest grid ancestor of several known labels
+            // when the framework wraps each tile or includes additional actions.
+            if(!Array.from(map.values()).includes('quick-grid')){
+              const anchors=Array.from(body.querySelectorAll('a,button,div,span,p,li')).slice(0,4500).filter(e=>!protectedArea(e)&&visible(e)&&quick.includes(label(e))&&!children(e).some(k=>label(k)===label(e)));
+              const parents=new Set();
+              for(const a of anchors){let e=a.parentElement;for(let i=0;e&&i<5;i++,e=e.parentElement)parents.add(e);}
+              const matches=[];
+              for(const e of parents){
+                if(e===body||protectedArea(e)||!visible(e))continue;
+                const kids=children(e);if(kids.length<6||kids.length>18)continue;
+                const matched=kids.filter(k=>quick.includes(label(k)));
+                if(matched.length<6||new Set(matched.map(label)).size!==matched.length||matched.length<kids.length-3)continue;
+                matches.push({e,matched,area:e.getBoundingClientRect().width*e.getBoundingClientRect().height});
+              }
+              matches.sort((a,b)=>b.matched.length-a.matched.length||a.area-b.area);
+              if(matches.length){const m=matches[0];mark(map,m.e,'quick-grid');for(const k of m.matched){mark(map,k,'quick-item');const parts=children(k);if(parts.length===2){const txt=parts.find(x=>label(x)===label(k));const icon=parts.find(x=>x!==txt&&x.querySelector('svg,img,i'));if(txt&&icon){mark(map,txt,'quick-text');mark(map,icon,'quick-icon');}}}}
+            }
             for(const e of nodes){
-              if(map.has(e)||!visible(e))continue;
+              if(!light||map.has(e)||!visible(e))continue;
               const c=getComputedStyle(e),r=e.getBoundingClientRect();
               if(!white(c)||c.backgroundImage!=='none'||r.width<120||r.height<38||r.height>innerHeight*1.5)continue;
               if(e.matches('[role="dialog"],[aria-modal="true"]')){mark(map,e,'dialog');continue;}
@@ -538,15 +569,45 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           for(const e of previous.keys()) if(!map.has(e))e.removeAttribute('data-niu76');
           for(const [e,k] of map) if(e.getAttribute('data-niu76')!==k)e.setAttribute('data-niu76',k);
           previous=map;
+          const stats=window.__niuLayoutStats77;
+          stats.state='scanned';stats.scans++;stats.light=!!light;
+          stats.knownQuickLabels=quick.filter(x=>normalize(body.innerText).includes(x)).length;
+          stats.counts={};
+          for(const k of map.values())stats.counts[k]=(stats.counts[k]||0)+1;
         } finally {style.disabled=false;}
       }
-      function schedule(){if(timer)return;timer=setTimeout(()=>{timer=0;try{scan();}catch(e){console.warn('NIU layout',e);}},120);}
+      function schedule(){if(timer)return;timer=setTimeout(()=>{timer=0;try{scan();}catch(e){window.__niuLayoutStats77.state='scan_error';console.warn('NIU layout',e);}},120);}
       new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','hidden','aria-selected']});
       addEventListener('pageshow',schedule);addEventListener('resize',schedule);
-      try{scan();}catch(e){console.warn('NIU layout',e);}
+      try{scan();}catch(e){window.__niuLayoutStats77.state='scan_error';console.warn('NIU layout',e);}
     })();
     """#
 
+
+    private static let layoutDiagnosticScript = #"""
+    (() => {
+      const hostOK = location.origin === 'https://zan.78dgw.cn';
+      if(!hostOK)return 'layout_origin=other (no page data collected)';
+      const stats=window.__niuLayoutStats77||{};
+      const style=document.getElementById('niu-layout-76');
+      const grid=document.querySelector('[data-niu76="quick-grid"]');
+      const remote=document.getElementById('niu-remote-style');
+      let rules=0;try{rules=style&&style.sheet?style.sheet.cssRules.length:0;}catch(_){}
+      const computed=grid?getComputedStyle(grid):null;
+      return [
+        'layout_origin=trusted',
+        'layout_script='+String(!!window.__niuLayout76),
+        'layout_state='+String(stats.state||'not_started'),
+        'layout_scans='+String(stats.scans||0),
+        'layout_style='+String(!!style)+' rules='+String(rules),
+        'layout_light='+String(stats.light),
+        'layout_known_quick_labels='+String(stats.knownQuickLabels||0),
+        'layout_matches='+JSON.stringify(stats.counts||{}),
+        'layout_grid='+String(computed?computed.display:'none')+' columns='+String(computed?computed.gridTemplateColumns:'none'),
+        'remote_style_present='+String(!!remote)
+      ].join('\n');
+    })();
+    """#
 
     private struct UpdateFeed: Decodable {
         let build: Int

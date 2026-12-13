@@ -542,7 +542,7 @@ private struct NativeHome: View {
                         VStack(alignment: .leading, spacing: 5) {
                             Text("NIUNIU CLOUD").font(.caption.weight(.semibold)).tracking(3).foregroundStyle(theme == "gold" ? Color(red: 0.83, green: 0.68, blue: 0.36) : (studioWhite ? studioAccent : status.remote.accent))
                             Text("牛哞哞云").font(.system(size: 34, weight: .bold))
-                            Text("V7.6 · 网页重构测试版").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            Text("V7.7 · 网页诊断测试版").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                             Text(String((status.remote.homeSubtitle ?? "你的专属云端成长助手").prefix(100))).font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()

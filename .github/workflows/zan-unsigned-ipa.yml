@@ -1,8 +1,8 @@
-name: NiuNiu V7.6 Web Layout Test IPA
+name: NiuNiu V7.7 Layout Diagnostics Test IPA
 on:
   workflow_dispatch:
   push:
-    branches: [v7.6-ui-test]
+    branches: [v7.7-layout-diagnostics]
     paths:
       - '.github/workflows/zan-unsigned-ipa.yml'
       - 'ZanApp/**'
@@ -34,20 +34,20 @@ jobs:
           app="$RUNNER_TEMP/zan-build/Build/Products/Release-iphoneos/ZanApp.app"
           test -f "$app/ZanApp"
           plutil -lint "$app/Info.plist"
-          test "$( /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist" )" = "7.6"
-          test "$( /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist" )" = "760"
+          test "$( /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist" )" = "7.7"
+          test "$( /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist" )" = "770"
           mkdir -p "$RUNNER_TEMP/zan-package/Payload" dist
           cp -R "$app" "$RUNNER_TEMP/zan-package/Payload/"
-          (cd "$RUNNER_TEMP/zan-package" && ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/dist/niuniu-7.6.ipa")
-          unzip -tq dist/niuniu-7.6.ipa
-          shasum -a 256 dist/niuniu-7.6.ipa > dist/niuniu-7.6.sha256
-          wc -c < dist/niuniu-7.6.ipa > dist/niuniu-7.6.size
+          (cd "$RUNNER_TEMP/zan-package" && ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/dist/niuniu-7.7.ipa")
+          unzip -tq dist/niuniu-7.7.ipa
+          shasum -a 256 dist/niuniu-7.7.ipa > dist/niuniu-7.7.sha256
+          wc -c < dist/niuniu-7.7.ipa > dist/niuniu-7.7.size
       - uses: actions/upload-artifact@v4
         with:
-          name: niuniu-7.6-unsigned-ipa
+          name: niuniu-7.7-unsigned-ipa
           path: |
-            dist/niuniu-7.6.ipa
-            dist/niuniu-7.6.sha256
-            dist/niuniu-7.6.size
+            dist/niuniu-7.7.ipa
+            dist/niuniu-7.7.sha256
+            dist/niuniu-7.7.size
           if-no-files-found: error
           retention-days: 30
