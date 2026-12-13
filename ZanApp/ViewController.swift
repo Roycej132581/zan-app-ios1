@@ -482,7 +482,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         '[data-niu76="qq-details"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:0 !important;border-radius:14px !important;}',
         'html[data-niu-light76] [data-niu76="qq-details"],html[data-niu-light76] [data-niu76="computer-row"] {background-color:#f7f8f8 !important;border-color:#e8edeb !important;}',
         '[data-niu76="qq-details"] > * {min-width:0 !important;box-sizing:border-box !important;}',
-        'html[data-niu-light76] [data-niu76="qq-card"] {background-color:#fff !important;background-image:none !important;border:1px solid #e5ece8 !important;border-radius:20px !important;margin-block:10px !important;overflow:hidden !important;}',
+        'html[data-niu-light76] [data-niu76="qq-card"] {background-color:#fff !important;background-image:none !important;border:1px solid #e5ece8 !important;border-radius:20px !important;margin-block:10px !important;}',
+        '[data-niu76="qq-card"] {box-sizing:border-box !important;min-width:0 !important;max-width:100% !important;width:100% !important;min-height:0 !important;height:auto !important;align-self:stretch !important;flex-shrink:0 !important;}',
+        '[data-niu76="qq-list"] {display:flex !important;flex-direction:column !important;align-items:stretch !important;gap:0 !important;min-width:0 !important;}',
+        '[data-niu76="qq-card"] [data-niu76="computer-row"] > * {min-width:0 !important;overflow-wrap:anywhere;}',
         '[data-niu76="qq-card"] [data-niu76="qq-details"] {display:grid !important;grid-template-columns:minmax(0,1fr) !important;gap:0 !important;margin-block:8px !important;padding:2px 10px !important;}',
         '[data-niu76="qq-detail-row"] {display:flex !important;flex-direction:row !important;align-items:center !important;justify-content:space-between !important;gap:10px !important;min-height:36px !important;height:auto !important;padding:6px 0 !important;border:0 !important;box-sizing:border-box !important;min-width:0 !important;}',
         'html[data-niu-light76] [data-niu76="qq-detail-row"] {background-color:transparent !important;border-bottom:1px solid #e9eeec !important;}',
@@ -544,7 +547,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           const light = bg ? Math.min(...bg)>190 : !!fg && Math.max(...fg)<140;
           document.documentElement.toggleAttribute('data-niu-light76',light);
           {
-            const nodes=Array.from(body.querySelectorAll('div,section,article,nav,header,footer,ul,ol,main,[role="tablist"],[role="dialog"]')).slice(0,3000);
+            const allNodes=Array.from(body.querySelectorAll('div,section,article,nav,header,footer,ul,ol,main,[role="tablist"],[role="dialog"]'));
+            const nodes=allNodes.slice(0,3000);
             // Match direct children, not replacement HTML: framework state and existing listeners remain attached.
             for(const e of nodes) {
               if(!visible(e)||protectedArea(e))continue;
@@ -608,42 +612,62 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             const pair=(kids,a,b)=>kids.length===2&&kids.some(k=>label(k)===a)&&kids.some(k=>label(k)===b);
             if(page==='qq'){
               select((t,e)=>t.includes('云端代挂')&&t.includes('找回QQ')&&t.includes('添加QQ')&&t.length<150,'page-header');
-              select((t,e)=>(t.includes('电脑离线')||t.includes('电脑在线'))&&t.includes('登录电脑')&&t.length<45,'computer-row');
-              for(const e of areas){const kids=children(e);if(pair(kids,'找回QQ','添加QQ'))map.set(e,'header-actions');else if(pair(kids,'补挂','下线')||pair(kids,'登录','二次登录'))map.set(e,'qq-actions');}
-              const actions=Array.from(map.entries()).filter(([,k])=>k==='qq-actions').map(([e])=>e);
-              const computers=Array.from(map.entries()).filter(([,k])=>k==='computer-row').map(([e])=>e);
-              const fields=['分类','登录节点','协议','到期'];
-              const hasFields=e=>fields.filter(k=>label(e).includes(k)).length>=3;
-              const trace=[];
+              // QQ accounts are not limited to the generic first 3000 DOM nodes.
+              const qqNodes=allNodes.filter(e=>!protectedArea(e)&&visible(e));
+              const fieldGroups=[['分类','分组'],['登录节点','节点'],['协议'],['到期','有效期']];
+              const fieldCount=t=>fieldGroups.filter(group=>group.some(x=>t.includes(x))).length;
+              const computerCandidates=[],actionCandidates=[];
+              for(const e of qqNodes){
+                const kids=children(e);
+                if(pair(kids,'找回QQ','添加QQ')){map.set(e,'header-actions');continue;}
+                if(pair(kids,'补挂','下线')||pair(kids,'登录','二次登录')||pair(kids,'补挂','退出')||pair(kids,'重新登录','二次登录')){
+                  map.set(e,'qq-actions');actionCandidates.push(e);
+                }
+                const r=e.getBoundingClientRect();
+                if(r.width>=innerWidth*.50&&r.height>=22&&r.height<=130){
+                  const t=label(e);
+                  if(t.length<=70&&/电脑(?:离线|在线|未登录|已登录)/.test(t)&&/登录电脑|下线电脑|退出电脑|电脑下线|重新登录|电脑登录/.test(t))computerCandidates.push(e);
+                }
+              }
+              const innermost=items=>{const outer=new Set(),set=new Set(items);for(const item of items)for(let e=item.parentElement;e&&e!==body;e=e.parentElement)if(set.has(e))outer.add(e);return items.filter(e=>!outer.has(e));};
+              const actions=innermost(actionCandidates),computers=innermost(computerCandidates);
+              for(const e of computers)map.set(e,'computer-row');
+              const countAncestors=anchors=>{const m=new Map();for(const anchor of anchors){for(let e=anchor;e&&e!==body;e=e.parentElement)m.set(e,(m.get(e)||0)+1);}return m;};
+              const actionCounts=countAncestors(actions),pcCounts=countAncestors(computers);
+              const trace=[],cards=new Set();
               for(const action of actions){
                 let card=null,chosenDepth=-1,trail=[];
                 let e=action.parentElement;
-                for(let depth=0;e&&e!==body&&e!==document.documentElement&&depth<10;depth++,e=e.parentElement){
-                  const n=actions.filter(k=>e.contains(k)).length;
-                  if(n>1)break;
-                  const r=e.getBoundingClientRect(),c=getComputedStyle(e);
-                  const pc=computers.filter(k=>e.contains(k)).length;
-                  const fieldCount=fields.filter(k=>label(e).includes(k)).length;
-                  if(trail.length<7)trail.push([Math.round(r.width),Math.round(r.height),fieldCount,pc]);
-                  if(n===1&&pc===1&&fieldCount>=3&&r.width>=innerWidth*.60&&r.height>=120&&!protectedArea(e)){
-                    card=e;chosenDepth=depth;
-                    // Prefer the nearest enclosing rounded card; climb only while it is still this single account.
-                    if(parseFloat(c.borderTopLeftRadius)>=10)break;
+                for(let depth=0;e&&e!==body&&e!==document.documentElement&&depth<14;depth++,e=e.parentElement){
+                  const n=actionCounts.get(e)||0,pc=pcCounts.get(e)||0;
+                  if(n>1||pc>1)break;
+                  const r=e.getBoundingClientRect(),c=getComputedStyle(e),fc=fieldCount(label(e));
+                  if(trail.length<7)trail.push([Math.round(r.width),Math.round(r.height),fc,pc]);
+                  if(n===1&&fc>=3&&r.width>=innerWidth*.54&&r.height>=95&&!protectedArea(e)){
+                    if(pc===1||!card){card=e;chosenDepth=depth;}
+                    if(pc===1&&parseFloat(c.borderTopLeftRadius)>=8)break;
                   }
                 }
                 if(trace.length<2)trace.push({depth:chosenDepth,ancestors:trail});
-                if(!card)continue;
+                if(card)cards.add(card);
+              }
+              for(const card of cards){
                 map.set(card,'qq-card');
                 const info=Array.from(card.querySelectorAll('div,section,dl,ul,table')).filter(k=>{
-                  if(!visible(k)||protectedArea(k)||!hasFields(k)||actions.some(a=>k.contains(a))||computers.some(a=>k.contains(a)))return false;
-                  const kids=children(k);
-                  if(kids.length!==4)return false;
-                  const match=kids.map(x=>fields.filter(v=>label(x).includes(v)));
-                  return match.every(x=>x.length===1)&&new Set(match.map(x=>x[0])).size===4;
+                  if(!visible(k)||protectedArea(k)||fieldCount(label(k))<3||(actionCounts.get(k)||0)||(pcCounts.get(k)||0))return false;
+                  const kids=children(k);if(kids.length<3||kids.length>6)return false;
+                  const matched=kids.map(x=>fieldGroups.findIndex(group=>group.some(v=>label(x).includes(v))));
+                  return new Set(matched.filter(i=>i>=0)).size>=3;
                 });
                 const details=info.find(k=>!info.some(o=>o!==k&&k.contains(o)));
-                if(details){map.set(details,'qq-details');children(details).forEach(k=>map.set(k,'qq-detail-row'));}
+                if(details){map.set(details,'qq-details');for(const k of children(details))if(fieldCount(label(k))===1)map.set(k,'qq-detail-row');}
               }
+              for(const parent of new Set(Array.from(cards).map(e=>e.parentElement).filter(Boolean))){
+                if(parent===body||parent===document.documentElement)continue;
+                const kids=children(parent);
+                if(kids.length&&kids.every(k=>cards.has(k))&&!map.has(parent))map.set(parent,'qq-list');
+              }
+              window.__niuLayoutStats77.qqCoverage={actionAnchors:actions.length,computerAnchors:computers.length,cards:cards.size,details:Array.from(map.values()).filter(k=>k==='qq-details').length};
               window.__niuLayoutStats77.qqAnchorTrace=trace;
             }
             if(page==='like'){
@@ -765,6 +789,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         'layout_actual='+JSON.stringify(actual),
         'layout_grid='+String(computed?computed.display:'none')+' columns='+String(computed?computed.gridTemplateColumns:'none'),
         'qq_anchor_trace='+JSON.stringify(stats.page==='qq'?(stats.qqAnchorTrace||[]):[]),
+        'qq_coverage='+JSON.stringify(stats.page==='qq'?(stats.qqCoverage||{}):{}),
         'qq_card_sizes='+JSON.stringify(Array.from(document.querySelectorAll('[data-niu76="qq-card"]')).slice(0,6).map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.width),Math.round(r.height)];})),
         'qq_detail_columns='+JSON.stringify(Array.from(document.querySelectorAll('[data-niu76="qq-details"]')).slice(0,6).map(e=>getComputedStyle(e).gridTemplateColumns)),
         'remote_style_present='+String(!!remote)
