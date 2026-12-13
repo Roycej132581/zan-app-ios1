@@ -16,7 +16,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private let diagnosticsKey = "niu.web.diagnostics.v73"
     private let migrationKey = "niu.web.migration.v73"
     // Disable remote CSS by default in this comparison build. Native remote configuration is unaffected.
-    private var remoteStyleEnabled = UserDefaults.standard.bool(forKey: "niu.web.remoteStyleEnabled.v83")
+    private var remoteStyleEnabled = UserDefaults.standard.bool(forKey: "niu.web.remoteStyleEnabled.v84")
     // A bounded recovery attempt only for a safe GET of the business homepage.
     private var compatibilityMode = UserDefaults.standard.bool(forKey: "niu.web.compatibilityMode.v83")
     private var attemptedHomeRecovery = false
@@ -116,7 +116,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
             UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
-            UIAction(title: "启用 V8.3 原网页新设计并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
+            UIAction(title: "启用 V8.4 原网页新设计并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
             UIAction(title: remoteStyleEnabled ? "关闭远程网页样式" : "启用远程网页样式", image: UIImage(systemName: "paintbrush")) { [weak self] _ in self?.toggleRemoteWebStyle() },
             UIAction(title: "采集当前网页结构（脱敏）", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in self?.collectWebStructure() },
             UIAction(title: "网页布局诊断报告", image: UIImage(systemName: "stethoscope")) { [weak self] _ in self?.showWebDiagnostics() },
@@ -339,7 +339,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private func toggleRemoteWebStyle() {
         remoteStyleEnabled.toggle()
-        UserDefaults.standard.set(remoteStyleEnabled, forKey: "niu.web.remoteStyleEnabled.v83")
+        UserDefaults.standard.set(remoteStyleEnabled, forKey: "niu.web.remoteStyleEnabled.v84")
         if !remoteStyleEnabled {
             remoteCSS = nil
             UserDefaults.standard.removeObject(forKey: "niu.remoteCSS.v5")
@@ -654,15 +654,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         "html[data-niu-light76] [data-niu76=\"page-shell\"] {background:linear-gradient(155deg,#e0ebfa 0,#f3f6fb 330px,#f5f7fb 100%) !important;}",
         "html[data-niu-light76] [data-niu76=\"page-header\"] {background:linear-gradient(135deg,#e3efff,#f7fbff) !important;border:1px solid #c9ddfa !important;box-shadow:0 6px 22px rgba(29,92,176,.10) !important;padding:18px !important;}",
         "html[data-niu-light76] [data-niu76=\"page-header\"] h1 {font-size:25px !important;letter-spacing:-.5px !important;color:#133b70 !important;}",
-        "html[data-niu-light76] [data-niu76=\"qq-list\"] {grid-auto-rows:1fr !important;gap:14px !important;}",
-        "html[data-niu-light76] [data-niu76=\"qq-card\"] {height:100% !important;min-height:0 !important;border:1px solid #c5d9f2 !important;border-left:4px solid #518bdf !important;border-radius:24px !important;outline:0 !important;box-shadow:0 7px 20px rgba(37,81,147,.10) !important;background:#fff !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-list\"] {grid-auto-rows:auto !important;gap:12px !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-card\"] {height:auto !important;min-height:0 !important;border:1px solid #c5d9f2 !important;border-left:4px solid #518bdf !important;border-radius:24px !important;outline:0 !important;box-shadow:0 7px 20px rgba(37,81,147,.10) !important;background:#fff !important;}",
         "html[data-niu-light76] [data-niu76=\"qq-head\"] {background:linear-gradient(125deg,#e5f0ff,#f7fbff) !important;border-radius:20px 23px 0 0 !important;padding:14px 12px !important;border-bottom:1px solid #dbe7f5 !important;}",
         "html[data-niu-light76] [data-niu76=\"qq-details\"] {grid-template-columns:minmax(0,1fr) !important;gap:0 !important;border:1px solid #dbe6f5 !important;border-radius:14px !important;background:#f4f8fd !important;margin:10px 12px 0 !important;}",
         "html[data-niu-light76] [data-niu76=\"qq-detail-row\"] {grid-template-columns:minmax(64px,1fr) minmax(0,2fr) !important;align-items:center !important;gap:8px !important;min-height:32px !important;padding:6px 10px !important;background:transparent !important;border-radius:0 !important;}",
         "html[data-niu-light76] [data-niu76=\"qq-detail-row\"] > dt {font-size:12px !important;white-space:normal !important;}",
         "html[data-niu-light76] [data-niu76=\"qq-detail-row\"] > dd {text-align:right !important;white-space:normal !important;overflow-wrap:anywhere !important;}",
         "html[data-niu-light76] [data-niu76=\"computer-row\"] {background:#eaf3ff !important;border:1px solid #d3e4fa !important;border-radius:12px !important;}",
-        "html[data-niu-light76] [data-niu76=\"qq-actions\"] {margin-top:auto !important;padding:12px !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-actions\"] {margin-top:8px !important;padding:0 12px 12px !important;}",
         "html[data-niu-light76] [data-niu76=\"qq-actions\"] > * {min-height:46px !important;border-radius:14px !important;}",
         "html[data-niu-light76] [data-niu76=\"header-actions\"] > * {min-height:46px !important;border-radius:14px !important;}",
         "html[data-niu-light76] [data-niu76=\"quick-section\"] {background:linear-gradient(145deg,#fff,#f5f9ff) !important;border:1px solid #d7e4f5 !important;box-shadow:0 6px 20px rgba(37,81,147,.08) !important;}",
@@ -685,6 +685,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         "html[data-niu-light76] [data-niu76=\"qq-detail-row\"]:not(:last-child){border-bottom:1px solid #dbe6f5 !important;}",
         "@media(prefers-reduced-transparency:reduce){html[data-niu-light76] [data-niu76=\"bottom\"]{background:#fff !important;}}"
       );
+      css.push(
+        "html[data-niu-light76] [data-niu76=\"qq-expiry-row\"] > dd {display:flex !important;flex-direction:row !important;justify-content:flex-end !important;align-items:center !important;gap:6px !important;min-width:0 !important;text-align:right !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-expiry-row\"] > dd > :is(a,button,[role=\"button\"],span,div) {max-width:100% !important;min-width:0 !important;margin-inline-start:0 !important;text-align:right !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-expiry-row\"] > dd :is(a,button,[role=\"button\"]) {display:flex !important;flex-direction:row !important;justify-content:flex-end !important;align-items:center !important;gap:6px !important;text-align:right !important;min-width:0 !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-expiry-row\"] > dd [data-niu84-expiry-flow] {justify-content:flex-end !important;align-items:center !important;text-align:right !important;gap:6px !important;min-width:0 !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-expiry-row\"] > dd svg {flex-shrink:0 !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-expiry-row\"] {display:grid !important;grid-template-columns:minmax(64px,1fr) minmax(0,2fr) !important;align-items:center !important;gap:8px !important;min-width:0 !important;min-height:32px !important;padding:6px 10px !important;background:transparent !important;border-radius:0 !important;border:0 !important;box-sizing:border-box !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-expiry-row\"] > dt {font-size:12px !important;white-space:normal !important;min-width:0 !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-expiry-row\"]:not(:last-child) {border-bottom:1px solid #dbe6f5 !important;}"
+      );
       style.textContent=css.join('\n');
       (document.head||document.documentElement).appendChild(style);
       const norm=t=>(t||'').replace(/\s+/g,'').trim();
@@ -704,10 +714,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       const isAccount=e=>e.localName==='li'&&shape(e,'header','dl','div','footer')&&kids(child(e,'dl')).length>0&&kids(child(e,'dl')).every(k=>shape(k,'dt','dd'));
       const fieldEvidence=e=>kids(child(e,'dl')).filter(k=>fieldNames.includes(text(child(k,'dt')))).length>=2;
       const darkTheme=()=>{const h=document.documentElement,b=document.body;return [h,b].some(e=>['dark','night'].includes((e.getAttribute('data-theme')||'').toLowerCase())||e.classList.contains('dark')||e.classList.contains('theme-dark'))||getComputedStyle(b).colorScheme==='dark';};
-      let previous=new Map(),timer=0;
+      let previous=new Map(),previousExpiry=new Set(),timer=0;
       function scan(){
         if(!document.body)return;
-        const map=new Map(),mark=(e,k)=>{if(e&&!protectedArea(e))map.set(e,k);};
+        const map=new Map(),expiryFlow=new Set(),mark=(e,k)=>{if(e&&!protectedArea(e))map.set(e,k);};
         style.disabled=true;
         try {
           const light=!darkTheme();
@@ -734,7 +744,19 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 if(cards.length===items.length)mark(ul,'qq-list');
                 for(const card of cards){
                   mark(card,'qq-card');mark(child(card,'header'),'qq-head');
-                  const dl=child(card,'dl');mark(dl,'qq-details');kids(dl).forEach(e=>mark(e,'qq-detail-row'));
+                  const dl=child(card,'dl');mark(dl,'qq-details');
+                  for(const row of kids(dl)){
+                    const dt=child(row,'dt'),dd=child(row,'dd');
+                    if(dt&&dd&&['到期','到期时间','有效期'].includes(text(dt))){
+                      mark(row,'qq-expiry-row');
+                      // Align nested flex/grid wrappers only; retain original nodes, text and click targets.
+                      for(const e of dd.querySelectorAll('span,div,a,button,[role="button"]')){
+                        if(protectedArea(e)||!visible(e))continue;
+                        const c=getComputedStyle(e);
+                        if(c.display.includes('flex')||c.display.includes('grid'))expiryFlow.add(e);
+                      }
+                    }else mark(row,'qq-detail-row');
+                  }
                   const computer=kids(card)[2];
                   if(shape(computer,'div','span')&&computer.querySelector('button'))mark(computer,'computer-row');
                   const footer=child(card,'footer'),controls=kids(footer);
@@ -797,6 +819,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           for(const e of previous.keys())if(!map.has(e))e.removeAttribute('data-niu76');
           for(const [e,k] of map)if(e.getAttribute('data-niu76')!==k)e.setAttribute('data-niu76',k);
           previous=map;
+          for(const e of previousExpiry)if(!expiryFlow.has(e))e.removeAttribute('data-niu84-expiry-flow');
+          for(const e of expiryFlow)if(!e.hasAttribute('data-niu84-expiry-flow'))e.setAttribute('data-niu84-expiry-flow','');
+          previousExpiry=expiryFlow;
           stats.page=page;stats.state='scanned';stats.scans++;stats.light=light;stats.counts={};
           for(const k of map.values())stats.counts[k]=(stats.counts[k]||0)+1;
           stats.knownQuickLabels=stats.counts['quick-item']||0;
@@ -828,7 +853,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       for(const [kind,sample] of (stats.polishSamples||new Map())){if(!sample.e.isConnected)continue;const c=getComputedStyle(sample.e);const after=[c.backgroundColor,c.borderTopLeftRadius,c.boxShadow];polishActual[kind]={changed:after.some((v,i)=>v!==sample.before[i]),before:sample.before,after};}
       return [
         'layout_origin=trusted',
-        'ui_mode=original_web_structure_83',
+        'ui_mode=original_web_structure_84',
         'polish_matches='+JSON.stringify(stats.polishCounts||{}),
         'polish_actual='+JSON.stringify(polishActual),
         'layout_script='+String(!!window.__niuLayout76),
@@ -846,6 +871,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         'qq_card_sizes='+JSON.stringify(Array.from(document.querySelectorAll('[data-niu76="qq-card"]')).slice(0,6).map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.width),Math.round(r.height)];})),
         'qq_detail_columns='+JSON.stringify(Array.from(document.querySelectorAll('[data-niu76="qq-details"]')).slice(0,6).map(e=>getComputedStyle(e).gridTemplateColumns)),
         'qq_uniform_rows='+String(document.querySelector('[data-niu76="qq-list"]')?getComputedStyle(document.querySelector('[data-niu76="qq-list"]')).gridAutoRows:'none'),
+        'qq_expiry_alignment='+JSON.stringify(Array.from(document.querySelectorAll('[data-niu76="qq-expiry-row"] > dd')).slice(0,6).map(e=>({display:getComputedStyle(e).display,justify:getComputedStyle(e).justifyContent,align:getComputedStyle(e).textAlign}))),
         'qq_height_range='+JSON.stringify((()=>{const h=Array.from(document.querySelectorAll('[data-niu76="qq-card"]')).map(e=>Math.round(e.getBoundingClientRect().height));return h.length?[Math.min(...h),Math.max(...h)]:[];})()),
         'remote_style_present='+String(!!remote)
       ].join('\n');
