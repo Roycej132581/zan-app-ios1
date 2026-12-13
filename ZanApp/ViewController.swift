@@ -749,7 +749,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             if !isHomeGET { cancelWebChecks() }
         }
         let scheme = url.scheme?.lowercased() ?? ""
-        let external = ["tel", "mailto", "mqq", "weixin", "alipay", "alipays", "alipayqr"]
+        let external = ["tel", "mailto", "mqq", "weixin", "alipay", "alipays", "alipayqr", "sms"]
         if external.contains(scheme) {
             decisionHandler(.cancel)
             openExternalURL(url, from: navigationAction)
@@ -768,7 +768,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             host == "tenpay.com" || host.hasSuffix(".tenpay.com") ||
             host == "weixin.qq.com" || host.hasSuffix(".weixin.qq.com") ||
             host == "wechatpay.com.cn" || host.hasSuffix(".wechatpay.com.cn"))
-        guard trusted else {
+        // SMS may only be opened from the trusted business origin; keep system send confirmation.
+        let isSMS = url.scheme?.lowercased() == "sms"
+        guard trusted && (!isSMS || host == Self.homeURL.host) else {
             updateMessage("无法打开外部应用", "请从网站业务页面重新发起操作。")
             return
         }
@@ -782,7 +784,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             guard !opened else { return }
             DispatchQueue.main.async {
                 let scheme = url.scheme?.lowercased() ?? ""
-                if scheme == "weixin" {
+                if scheme == "sms" {
+                    self?.updateMessage("无法打开短信应用", "请返回验证页面，复制收件号码和短信内容，手动打开信息 App 发送后继续验证。")
+                } else if scheme == "weixin" {
                     self?.updateMessage("无法打开微信", "请确认已安装微信，或返回原订单使用网站提供的支付方式。请勿重复创建订单。")
                 } else if ["alipay", "alipays", "alipayqr"].contains(scheme) {
                     self?.updateMessage("无法打开支付宝", "请确认已安装支付宝，或使用订单页面的二维码付款。请勿重复创建订单。")
@@ -801,7 +805,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let scheme = url.scheme?.lowercased() ?? ""
         if ["http", "https"].contains(scheme) {
             webView.load(navigationAction.request)
-        } else if ["tel", "mailto", "mqq", "weixin", "alipay", "alipays", "alipayqr"].contains(scheme) {
+        } else if ["tel", "mailto", "mqq", "weixin", "alipay", "alipays", "alipayqr", "sms"].contains(scheme) {
             openExternalURL(url, from: navigationAction)
         }
         return nil
