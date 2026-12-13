@@ -116,8 +116,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
             UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
-            UIAction(title: "启用 V8.0 原网页美化并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
+            UIAction(title: "启用 V8.1 原网页美化并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
             UIAction(title: remoteStyleEnabled ? "关闭远程网页样式" : "启用远程网页样式", image: UIImage(systemName: "paintbrush")) { [weak self] _ in self?.toggleRemoteWebStyle() },
+            UIAction(title: "采集当前网页结构（脱敏）", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in self?.collectWebStructure() },
             UIAction(title: "网页布局诊断报告", image: UIImage(systemName: "stethoscope")) { [weak self] _ in self?.showWebDiagnostics() },
             UIAction(title: "检查更新", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.checkUpdate(manual: true) },
             UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.sharePage() }
@@ -166,6 +167,147 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         events.append(ISO8601DateFormatter().string(from: Date()) + " " + event)
         defaults.set(Array(events.suffix(30)), forKey: diagnosticsKey)
     }
+
+    private func collectWebStructure() {
+        guard webView.url?.scheme == "https", webView.url?.host == Self.homeURL.host else {
+            presentStructureMessage("请先打开牛哞哞云业务页面。")
+            return
+        }
+        webView.evaluateJavaScript(Self.structureProbeScript) { [weak self] result, error in
+            DispatchQueue.main.async {
+                guard let self = self, self.viewIfLoaded?.window != nil, self.presentedViewController == nil else { return }
+                guard error == nil, let report = result as? String,
+                      report.utf8.count <= 200000,
+                      let data = report.data(using: .utf8),
+                      let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                      object["format"] as? String == "NIUNIU_STRUCTURE_81",
+                      object["error"] == nil else {
+                    self.presentStructureMessage("本页结构采集失败，请确认网页加载完成后重试。")
+                    return
+                }
+                let page = object["page"] as? String ?? "unknown"
+                let pageNames = ["home": "首页", "qq": "QQ", "like": "秒赞", "shop": "商城", "profile": "我的"]
+                let anchors = (object["anchors"] as? [[String: Any]])?.count ?? 0
+                let components = (object["components"] as? [[String: Any]])?.count ?? 0
+                let name = pageNames[page] ?? "未识别页面"
+                let message = "当前页面：" + name + "\n界面锚点：" + String(anchors) + "\n组件结构：" + String(components) + "\n\n报告仅包含筛选后的界面类名、层级及布局参数，不含账号、表单值、Cookie 或网址。不会自动上传。"
+                let alert = UIAlertController(title: "网页结构采集完成", message: message, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "复制脱敏报告", style: .default) { _ in UIPasteboard.general.string = report })
+                alert.addAction(UIAlertAction(title: "分享报告文件", style: .default) { [weak self] _ in
+                    guard let self = self else { return }
+                    let file = FileManager.default.temporaryDirectory.appendingPathComponent("niuniu-structure-" + (pageNames[page] == nil ? "unknown" : page) + "-" + UUID().uuidString + ".json")
+                    do {
+                        try data.write(to: file, options: .atomic)
+                        let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+                        share.popoverPresentationController?.barButtonItem = self.navigationItem.rightBarButtonItem
+                        share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: file) }
+                        DispatchQueue.main.async { self.present(share, animated: true) }
+                    } catch { self.presentStructureMessage("报告文件生成失败，可以使用复制报告。") }
+                })
+                alert.addAction(UIAlertAction(title: "关闭", style: .cancel))
+                self.present(alert, animated: true)
+            }
+        }
+    }
+
+    private func presentStructureMessage(_ message: String) {
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
+        let alert = UIAlertController(title: "网页结构采集", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "关闭", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private static let structureProbeScript = #"""
+    (() => {
+      if(location.origin!=='https://zan.78dgw.cn'||!document.body)return JSON.stringify({error:'unsupported_page'});
+      const body=document.body,own=document.getElementById('niu-layout-76'),wasDisabled=own?own.disabled:false;
+      const remote=document.getElementById('niu-remote-style');
+      const labels=['首页','QQ','秒赞','商城','我的','云端代挂','找回QQ','添加QQ','分类','分组','登录节点','协议','到期','有效期','登录','二次登录','补挂','下线','电脑离线','电脑在线','登录电脑','下线电脑','退出电脑','快捷操作','购买商品','佣金记录','提现管理','系统消息','卡密兑换','卡密生成','幸运抽奖','VIP等级','推广链接','帮助中心','抖音火花','资金管理','余额充值','交易记录','我的卡密','消息中心','公告中心','高级功能','管理下级','分站域名','网站配置','账户与服务','个人资料','退出登录','商品商城','服务套餐','秒赞助手','暂无秒赞账号','暂无账号','购买','账户余额','会员等级','在线购买','等级加速','群管助手','云端助手','电脑代挂'];
+      const labelSet=new Set(labels);
+      const safeTags=new Set(['div','section','article','header','footer','nav','main','aside','ul','ol','li','dl','dt','dd','button','a','span','p','h1','h2','h3','h4','img','svg','i','strong','small','label','table','tr','td','th']);
+      const excluded='form,input,textarea,select,option,[contenteditable],[role="dialog"],[aria-modal="true"],iframe,script,style,template,noscript';
+      const valid=e=>!!e&&e!==body&&!e.closest(excluded);
+      const geom=new WeakMap(),styles=new WeakMap(),descs=new WeakMap();
+      const rect=e=>{if(!geom.has(e)){const r=e.getBoundingClientRect();geom.set(e,{w:r.width,h:r.height,x:r.x,y:r.y});}return geom.get(e);};
+      const css=e=>{if(!styles.has(e))styles.set(e,getComputedStyle(e));return styles.get(e);};
+      const visible=e=>{if(!valid(e))return false;const r=rect(e),c=css(e);return r.w>=5&&r.h>=5&&c.display!=='none'&&c.visibility==='visible';};
+      const q=n=>Math.min(20000,Math.max(0,Math.round(n)));
+      // Only known style vocabulary is exported. Arbitrary classes, IDs, attributes,
+      // text values, URLs and data-* payloads are never copied into the report.
+      const vocab=new Set(('app root layout page main content body wrapper wrap container inner outer section group card panel box item list grid flex row col column header head title subtitle text label value desc description name avatar icon badge tag button btn action actions control controls tabs tab nav navbar bottom top footer menu active selected disabled online offline status state account qq computer detail details info profile user shop product goods price amount balance fund money vip level time date filter category empty notice message quick service services link primary secondary success warning danger error muted light dark white gray grey green blue red orange rounded radius shadow border background bg display block inline gap padding margin p px py pt pb pl pr m mx my mt mb ml mr w h min max full auto fit center between around start end stretch items justify align self shrink grow basis overflow hidden scroll sticky fixed relative absolute z font leading tracking opacity cursor pointer transition space ring divide ant van el nut t uni ar ui n v a u f x s sm md lg xl xs base default normal small large solid outline dashed circle square size textcolor iconfont cell cells safe area body cover image picture number count total summary statistics stats stat dashboard home personal setting settings money pay purchase buy recharge withdraw commission order orders task tasks like emptyview cardlist accountlist productlist griditem flexbox navbar tabbar toolbar avatarbox contentbox cardbody cardheader cardfooter statusbar accountcard productcard userinfo qqinfo computerstatus clearfix d inlineflex flexrow flexcol nowrap wrap reverse cols rows none transparent roundedfull bold medium semibold regular shadowless bordered plain panelbody panelhead sectiontitle listitem carditem').split(' '));
+      const safeClass=t=>{
+        if(t.length>64||!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(t))return false;
+        const parts=t.replace(/([a-z])([A-Z])/g,'$1-$2').toLowerCase().split(/[-_]+/).filter(Boolean);
+        return parts.length>0&&parts.every(x=>vocab.has(x)||/^(?:[0-9]|1[0-9]|2[0-4]|32|40|48|56|64|100)$/.test(x));
+      };
+      const classes=e=>Array.from(e.classList||[]).filter(safeClass).slice(0,8);
+      const desc=e=>{
+        if(descs.has(e))return descs.get(e);
+        const tag=e.localName,c=classes(e),role=e.getAttribute('role');
+        const r=safeTags.has(tag)?tag:'custom';
+        const out=r+(c.length?'.'+c.join('.'):'')+(['button','tab','tablist','navigation','list','listitem','main'].includes(role)?'@'+role:'');
+        descs.set(e,out);return out;
+      };
+      const safeLen=x=>/^(?:auto|normal|none|0|[-]?\d+(?:\.\d+)?(?:px|%|fr|rem|em))$/.test(x)?x:'other';
+      const color=x=>/^(?:transparent|rgba?\([0-9.,% /]+\))$/.test(x)?x:'other';
+      const style=e=>{
+        const c=css(e),r=rect(e),a={w:q(r.w),h:q(r.h),d:c.display,p:c.position,fd:c.flexDirection,j:c.justifyContent,al:c.alignItems,g:safeLen(c.gap),pad:[c.paddingTop,c.paddingRight,c.paddingBottom,c.paddingLeft].map(safeLen),mar:[c.marginTop,c.marginRight,c.marginBottom,c.marginLeft].map(safeLen),radius:safeLen(c.borderTopLeftRadius),bg:color(c.backgroundColor),fg:color(c.color),fs:safeLen(c.fontSize),overflow:c.overflowY};
+        if(c.display.includes('grid'))a.cols=c.gridTemplateColumns.split(/\s+/).slice(0,8).map(safeLen);
+        a.gradient=c.backgroundImage.includes('gradient(');
+        a.shadow=c.boxShadow!=='none';
+        return a;
+      };
+      const childOutline=e=>Array.from(e.children).filter(valid).slice(0,12).map(k=>desc(k));
+      const ancestors=e=>{const out=[];for(let k=e;k&&k!==body&&out.length<6;k=k.parentElement){if(!valid(k))break;out.push({s:desc(k),n:k.childElementCount,children:childOutline(k),css:style(k)});}return out;};
+      const path=e=>{const a=[];for(let k=e;k&&k!==body&&a.length<5;k=k.parentElement)a.push(desc(k));return a.join(' < ');};
+      const report={format:'NIUNIU_STRUCTURE_81',mode:'local_sanitized_structure_only',viewport:{w:innerWidth,h:innerHeight,dpr:devicePixelRatio},page:'unknown',anchors:[],components:[],limits:{nodes:6500,anchorPatterns:38,componentPatterns:42},originalStyle:true,remoteStylePresent:!!remote};
+      try{
+        if(own)own.disabled=true;
+        const nodes=Array.from(body.querySelectorAll('div,section,article,header,footer,nav,main,aside,ul,ol,li,dl,dt,dd,button,a,span,p,h1,h2,h3,h4,img,svg,i,strong,small,label,table,tr,td,th'));
+        report.examined=Math.min(nodes.length,6500);report.truncated=nodes.length>6500;
+        const anchorGroups=new Map(),componentGroups=new Map(),seenLabels=new Set();
+        for(const e of nodes.slice(0,6500)){
+          if(!visible(e))continue;
+          const r=rect(e),c=css(e);
+          // Only compare leaf text against a fixed public UI label list. No actual
+          // webpage text is ever serialized, even if it contains account information.
+          if(e.childElementCount===0&&e.localName!=='img'&&e.localName!=='svg'){
+            const t=(e.textContent||'').replace(/\s+/g,'').trim();
+            if(t.length<=12&&labelSet.has(t)){
+              seenLabels.add(t);
+              const key=t+'|'+path(e),old=anchorGroups.get(key);
+              if(old)old.count++;
+              else if(anchorGroups.size<38)anchorGroups.set(key,{label:t,count:1,chain:ancestors(e)});
+            }
+          }
+          const radius=parseFloat(c.borderTopLeftRadius)||0;
+          const layout=c.display.includes('grid')||c.display.includes('flex');
+          const component=(r.w>=innerWidth*.45&&r.h>=35&&r.h<=1200&&(radius>=6||layout||['header','nav','footer','article','section'].includes(e.localName)))||(e.matches('button,a,[role="button"]')&&r.w>=25&&r.h>=24&&r.h<=100);
+          if(!component)continue;
+          const k=path(e)+'|'+c.display+'|'+childOutline(e).join('|');
+          const old=componentGroups.get(k);
+          if(old)old.count++;
+          else if(componentGroups.size<42)componentGroups.set(k,{count:1,path:path(e),children:childOutline(e),css:style(e)});
+        }
+        const has=(...args)=>args.every(a=>seenLabels.has(a));
+        report.page=has('资金管理','账户与服务')?'profile':has('商品商城','服务套餐')?'shop':has('云端代挂','找回QQ')?'qq':has('秒赞助手')&&(seenLabels.has('添加QQ')||seenLabels.has('暂无秒赞账号'))?'like':has('快捷操作')?'home':'unknown';
+        if(report.page==='unknown'){const p=(window.__niuLayoutStats77||{}).page;if(['home','qq','shop','like','profile'].includes(p))report.page=p;}
+        report.visibleKnownLabels=labels.filter(t=>seenLabels.has(t));
+        report.anchors=Array.from(anchorGroups.values());
+        report.components=Array.from(componentGroups.values());
+        // A stable bounded report suitable for clipboard sharing. No network calls.
+        let result=JSON.stringify(report);
+        while(result.length>48000&&(report.anchors.length>12||report.components.length>12)){
+          report.truncated=true;
+          if(report.anchors.length>12)report.anchors.pop();
+          if(report.components.length>12)report.components.pop();
+          result=JSON.stringify(report);
+        }
+        return result;
+      }catch(_){return JSON.stringify({format:'NIUNIU_STRUCTURE_81',error:'collection_failed'});}
+      finally{if(own)own.disabled=wasDisabled;}
+    })();
+    """#
 
     private func showWebDiagnostics() {
         let probe = Self.layoutDiagnosticScript
