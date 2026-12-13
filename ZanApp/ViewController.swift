@@ -16,9 +16,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private let diagnosticsKey = "niu.web.diagnostics.v73"
     private let migrationKey = "niu.web.migration.v73"
     // Disable remote CSS by default in this comparison build. Native remote configuration is unaffected.
-    private var remoteStyleEnabled = UserDefaults.standard.bool(forKey: "niu.web.remoteStyleEnabled.v82")
+    private var remoteStyleEnabled = UserDefaults.standard.bool(forKey: "niu.web.remoteStyleEnabled.v83")
     // A bounded recovery attempt only for a safe GET of the business homepage.
-    private var compatibilityMode = UserDefaults.standard.bool(forKey: "niu.web.compatibilityMode.v71")
+    private var compatibilityMode = UserDefaults.standard.bool(forKey: "niu.web.compatibilityMode.v83")
     private var attemptedHomeRecovery = false
     private var isHomeGET = false
     private var activeNavigation: WKNavigation?
@@ -116,7 +116,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
             UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
-            UIAction(title: "启用 V8.2 原网页新设计并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
+            UIAction(title: "启用 V8.3 原网页新设计并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
             UIAction(title: remoteStyleEnabled ? "关闭远程网页样式" : "启用远程网页样式", image: UIImage(systemName: "paintbrush")) { [weak self] _ in self?.toggleRemoteWebStyle() },
             UIAction(title: "采集当前网页结构（脱敏）", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in self?.collectWebStructure() },
             UIAction(title: "网页布局诊断报告", image: UIImage(systemName: "stethoscope")) { [weak self] _ in self?.showWebDiagnostics() },
@@ -339,7 +339,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private func toggleRemoteWebStyle() {
         remoteStyleEnabled.toggle()
-        UserDefaults.standard.set(remoteStyleEnabled, forKey: "niu.web.remoteStyleEnabled.v82")
+        UserDefaults.standard.set(remoteStyleEnabled, forKey: "niu.web.remoteStyleEnabled.v83")
         if !remoteStyleEnabled {
             remoteCSS = nil
             UserDefaults.standard.removeObject(forKey: "niu.remoteCSS.v5")
@@ -371,7 +371,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         compatibilityMode = compatible
         recordWebEvent(compatible ? "compatibility_reload" : "styled_reload")
         if persist {
-            UserDefaults.standard.set(compatible, forKey: "niu.web.compatibilityMode.v71")
+            UserDefaults.standard.set(compatible, forKey: "niu.web.compatibilityMode.v83")
         }
         configurePageScripts(webView.configuration.userContentController)
         recoveryPanel?.removeFromSuperview()
@@ -650,6 +650,41 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         'html[data-niu-light76] [data-niu76="guest-link"] {background:#f3f6f8 !important;border-radius:14px !important;margin-block:2px !important;}',
         '@media(prefers-reduced-transparency:reduce){html[data-niu-light76] [data-niu76="bottom"]{background:#fff !important;-webkit-backdrop-filter:none !important;backdrop-filter:none !important;}}'
       ];
+      css.push(
+        "html[data-niu-light76] [data-niu76=\"page-shell\"] {background:linear-gradient(155deg,#e0ebfa 0,#f3f6fb 330px,#f5f7fb 100%) !important;}",
+        "html[data-niu-light76] [data-niu76=\"page-header\"] {background:linear-gradient(135deg,#e3efff,#f7fbff) !important;border:1px solid #c9ddfa !important;box-shadow:0 6px 22px rgba(29,92,176,.10) !important;padding:18px !important;}",
+        "html[data-niu-light76] [data-niu76=\"page-header\"] h1 {font-size:25px !important;letter-spacing:-.5px !important;color:#133b70 !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-list\"] {grid-auto-rows:1fr !important;gap:14px !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-card\"] {height:100% !important;min-height:0 !important;border:1px solid #c5d9f2 !important;border-left:4px solid #518bdf !important;border-radius:24px !important;outline:0 !important;box-shadow:0 7px 20px rgba(37,81,147,.10) !important;background:#fff !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-head\"] {background:linear-gradient(125deg,#e5f0ff,#f7fbff) !important;border-radius:20px 23px 0 0 !important;padding:14px 12px !important;border-bottom:1px solid #dbe7f5 !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-details\"] {grid-template-columns:minmax(0,1fr) !important;gap:0 !important;border:1px solid #dbe6f5 !important;border-radius:14px !important;background:#f4f8fd !important;margin:10px 12px 0 !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-detail-row\"] {grid-template-columns:minmax(64px,1fr) minmax(0,2fr) !important;align-items:center !important;gap:8px !important;min-height:32px !important;padding:6px 10px !important;background:transparent !important;border-radius:0 !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-detail-row\"] > dt {font-size:12px !important;white-space:normal !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-detail-row\"] > dd {text-align:right !important;white-space:normal !important;overflow-wrap:anywhere !important;}",
+        "html[data-niu-light76] [data-niu76=\"computer-row\"] {background:#eaf3ff !important;border:1px solid #d3e4fa !important;border-radius:12px !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-actions\"] {margin-top:auto !important;padding:12px !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-actions\"] > * {min-height:46px !important;border-radius:14px !important;}",
+        "html[data-niu-light76] [data-niu76=\"header-actions\"] > * {min-height:46px !important;border-radius:14px !important;}",
+        "html[data-niu-light76] [data-niu76=\"quick-section\"] {background:linear-gradient(145deg,#fff,#f5f9ff) !important;border:1px solid #d7e4f5 !important;box-shadow:0 6px 20px rgba(37,81,147,.08) !important;}",
+        "html[data-niu-light76] [data-niu76=\"quick-item\"] {min-height:54px !important;background:linear-gradient(130deg,#eaf3ff,#f8fbff) !important;border:1px solid #d4e3f7 !important;border-radius:16px !important;}",
+        "html[data-niu-light76] [data-niu76=\"quick-item\"] > span:last-child {font-size:14px !important;font-weight:600 !important;}",
+        "html[data-niu-light76] [data-niu76=\"fund-item\"] {min-height:54px !important;background:linear-gradient(130deg,#eaf3ff,#f8fbff) !important;border:1px solid #d4e3f7 !important;border-radius:16px !important;}",
+        "html[data-niu-light76] [data-niu76=\"fund-item\"] > span:last-child {font-size:14px !important;font-weight:600 !important;}",
+        "html[data-niu-light76] [data-niu76=\"settings-group\"] {border:1px solid #d5e2f3 !important;box-shadow:0 5px 16px rgba(37,81,147,.07) !important;}",
+        "html[data-niu-light76] [data-niu76=\"settings-group\"] > header {background:#edf5ff !important;border-radius:18px 18px 0 0 !important;}",
+        "html[data-niu-light76] [data-niu76=\"settings-row\"] {min-height:52px !important;}",
+        "html[data-niu-light76] [data-niu76=\"shop-section\"] {background:#f8fbff !important;border:1px solid #d4e3f7 !important;}",
+        "html[data-niu-light76] [data-niu76=\"shop-product\"] {background:linear-gradient(145deg,#e9f2ff,#fff) !important;border:1px solid #c5d9f2 !important;border-radius:19px !important;min-height:142px !important;box-shadow:0 4px 12px rgba(37,81,147,.07) !important;}",
+        "html[data-niu-light76] [data-niu76=\"shop-purchase-row\"] > button {min-height:46px !important;border-radius:14px !important;}",
+        "html[data-niu-light76] [data-niu76=\"like-header\"] {background:linear-gradient(135deg,#dcecff,#f8fbff) !important;border:1px solid #c9ddfa !important;padding:18px !important;}",
+        "html[data-niu-light76] [data-niu76=\"empty-like\"] {background:linear-gradient(145deg,#fff,#eaf3ff) !important;border:1px dashed #aac6ea !important;min-height:250px !important;}",
+        "html[data-niu-light76] [data-niu76=\"bottom\"] {background:rgba(238,247,255,.92) !important;border:1px solid rgba(255,255,255,.95) !important;box-shadow:0 8px 28px rgba(33,84,151,.22),inset 0 0 0 1px rgba(169,200,241,.35) !important;}",
+        "html[data-niu-light76] [data-niu76=\"top\"] {background:rgba(235,245,255,.95) !important;}",
+        "html[data-niu-light76] [data-niu76=\"guest-panel\"] {background:linear-gradient(135deg,#edf5ff,#fff) !important;border:1px solid #d2e2f6 !important;}",
+        "html[data-niu-light76] [data-niu76=\"guest-link\"] {background:#e9f2ff !important;border:1px solid #d4e3f7 !important;}",
+        "html[data-niu-light76] [data-niu76=\"qq-detail-row\"]:not(:last-child){border-bottom:1px solid #dbe6f5 !important;}",
+        "@media(prefers-reduced-transparency:reduce){html[data-niu-light76] [data-niu76=\"bottom\"]{background:#fff !important;}}"
+      );
       style.textContent=css.join('\n');
       (document.head||document.documentElement).appendChild(style);
       const norm=t=>(t||'').replace(/\s+/g,'').trim();
@@ -793,7 +828,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       for(const [kind,sample] of (stats.polishSamples||new Map())){if(!sample.e.isConnected)continue;const c=getComputedStyle(sample.e);const after=[c.backgroundColor,c.borderTopLeftRadius,c.boxShadow];polishActual[kind]={changed:after.some((v,i)=>v!==sample.before[i]),before:sample.before,after};}
       return [
         'layout_origin=trusted',
-        'ui_mode=original_web_structure_82',
+        'ui_mode=original_web_structure_83',
         'polish_matches='+JSON.stringify(stats.polishCounts||{}),
         'polish_actual='+JSON.stringify(polishActual),
         'layout_script='+String(!!window.__niuLayout76),
@@ -810,6 +845,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         'qq_coverage='+JSON.stringify(stats.page==='qq'?(stats.qqCoverage||{}):{}),
         'qq_card_sizes='+JSON.stringify(Array.from(document.querySelectorAll('[data-niu76="qq-card"]')).slice(0,6).map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.width),Math.round(r.height)];})),
         'qq_detail_columns='+JSON.stringify(Array.from(document.querySelectorAll('[data-niu76="qq-details"]')).slice(0,6).map(e=>getComputedStyle(e).gridTemplateColumns)),
+        'qq_uniform_rows='+String(document.querySelector('[data-niu76="qq-list"]')?getComputedStyle(document.querySelector('[data-niu76="qq-list"]')).gridAutoRows:'none'),
+        'qq_height_range='+JSON.stringify((()=>{const h=Array.from(document.querySelectorAll('[data-niu76="qq-card"]')).map(e=>Math.round(e.getBoundingClientRect().height));return h.length?[Math.min(...h),Math.max(...h)]:[];})()),
         'remote_style_present='+String(!!remote)
       ].join('\n');
     })();

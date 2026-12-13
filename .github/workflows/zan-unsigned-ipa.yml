@@ -1,8 +1,8 @@
-name: NiuNiu V8.2 Structure Grounded Web UI Test IPA
+name: NiuNiu V8.3 Distinct Web Card Layout IPA
 on:
   workflow_dispatch:
   push:
-    branches: [v8.2-structure-ui-test]
+    branches: [v8.3-distinct-ui-test]
     paths:
       - '.github/workflows/zan-unsigned-ipa.yml'
       - 'ZanApp/**'
@@ -34,20 +34,20 @@ jobs:
           app="$RUNNER_TEMP/zan-build/Build/Products/Release-iphoneos/ZanApp.app"
           test -f "$app/ZanApp"
           plutil -lint "$app/Info.plist"
-          test "$( /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist" )" = "8.2"
-          test "$( /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist" )" = "820"
+          test "$( /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist" )" = "8.3"
+          test "$( /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist" )" = "830"
           mkdir -p "$RUNNER_TEMP/zan-package/Payload" dist
           cp -R "$app" "$RUNNER_TEMP/zan-package/Payload/"
-          (cd "$RUNNER_TEMP/zan-package" && ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/dist/niuniu-8.2.ipa")
-          unzip -tq dist/niuniu-8.2.ipa
-          shasum -a 256 dist/niuniu-8.2.ipa > dist/niuniu-8.2.sha256
-          wc -c < dist/niuniu-8.2.ipa > dist/niuniu-8.2.size
+          (cd "$RUNNER_TEMP/zan-package" && ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/dist/niuniu-8.3.ipa")
+          unzip -tq dist/niuniu-8.3.ipa
+          shasum -a 256 dist/niuniu-8.3.ipa > dist/niuniu-8.3.sha256
+          wc -c < dist/niuniu-8.3.ipa > dist/niuniu-8.3.size
       - uses: actions/upload-artifact@v4
         with:
-          name: niuniu-8.2-unsigned-ipa
+          name: niuniu-8.3-unsigned-ipa
           path: |
-            dist/niuniu-8.2.ipa
-            dist/niuniu-8.2.sha256
-            dist/niuniu-8.2.size
+            dist/niuniu-8.3.ipa
+            dist/niuniu-8.3.sha256
+            dist/niuniu-8.3.size
           if-no-files-found: error
           retention-days: 30
