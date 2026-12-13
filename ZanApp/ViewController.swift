@@ -116,7 +116,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
             UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
-            UIAction(title: "恢复网页特效并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
+            UIAction(title: "启用白色玻璃界面并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
             UIAction(title: remoteStyleEnabled ? "关闭远程网页样式" : "启用远程网页样式", image: UIImage(systemName: "paintbrush")) { [weak self] _ in self?.toggleRemoteWebStyle() },
             UIAction(title: "白屏诊断报告", image: UIImage(systemName: "stethoscope")) { [weak self] _ in self?.showWebDiagnostics() },
             UIAction(title: "检查更新", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.checkUpdate(manual: true) },
@@ -441,74 +441,55 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private static let glassScript = #"""
     (() => {
-      if (location.protocol !== 'https:' || location.hostname !== 'zan.78dgw.cn' || window.__niuGlassV4) return;
-      window.__niuGlassV4 = true;
+      if (location.origin !== 'https://zan.78dgw.cn' || window.__niuWhiteStudio75) return;
+      window.__niuWhiteStudio75 = true;
       const style = document.createElement('style');
-      style.id = 'niu-glass-v4';
+      style.id = 'niu-white-studio-75';
       style.textContent = `
-        html { background: #d5e4f3 !important; }
-        body { background: radial-gradient(ellipse at 12% 10%,#b5d7ff,transparent 55%),radial-gradient(ellipse at 90% 65%,#e9bfe9,transparent 58%),linear-gradient(145deg,#dce9f6,#cbd9ed) !important; background-attachment:fixed !important; }
-        [data-niu-surface="root"] { background: transparent !important; }
-        [data-niu-surface="glass"] {
-          background-color: var(--niu-tint, rgba(255,255,255,.48)) !important;
-          -webkit-backdrop-filter: blur(18px) saturate(155%) !important;
-          backdrop-filter: blur(18px) saturate(155%) !important;
-          box-shadow: inset 0 1px 0 rgba(255,255,255,.8),0 5px 18px rgba(45,65,100,.10) !important;
-          border-color: rgba(255,255,255,.65) !important;
+        html[data-niu-studio-light="1"], html[data-niu-studio-light="1"] body { background: #f7f8f8 !important; }
+        [data-niu-studio="light-card"] {
+          background-color: rgba(255,255,255,.96) !important;
+          border-color: rgba(25,45,43,.09) !important;
+          box-shadow: 0 4px 15px rgba(20,42,39,.055), inset 0 1px 0 rgba(255,255,255,.75) !important;
+          border-radius: 18px !important;
         }
-        [data-niu-surface="nav"] {
-          background-color: var(--niu-tint, rgba(255,255,255,.62)) !important;
-          -webkit-backdrop-filter: blur(24px) saturate(170%) !important;
-          backdrop-filter: blur(24px) saturate(170%) !important;
-          box-shadow: inset 0 1px 0 rgba(255,255,255,.85),0 -3px 16px rgba(45,65,100,.10) !important;
+        [data-niu-studio="light-nav"] {
+          background-color: rgba(255,255,255,.92) !important;
+          -webkit-backdrop-filter: blur(16px) saturate(125%);
+          backdrop-filter: blur(16px) saturate(125%);
+          border-color: rgba(25,45,43,.08) !important;
+          box-shadow: 0 3px 14px rgba(20,42,39,.06) !important;
         }
-        [data-niu-surface="field"] { background-color:var(--niu-tint, rgba(255,255,255,.55)) !important; border-color:rgba(120,145,180,.3) !important; }
-        [data-niu-gradient="1"] { background-image:var(--niu-gradient) !important; }
-        [data-niu-surface="field"] { -webkit-backdrop-filter:blur(14px) saturate(160%) !important; backdrop-filter:blur(14px) saturate(160%) !important; box-shadow:inset 0 1px 1px rgba(255,255,255,.65),0 3px 10px rgba(40,65,95,.12) !important; }
-        @media(prefers-reduced-transparency:reduce) {
-          [data-niu-surface="glass"],[data-niu-surface="nav"],[data-niu-surface="field"] { background-color:#f2f5fa !important; -webkit-backdrop-filter:none !important; backdrop-filter:none !important; }
-        }
+        [data-niu-studio="dark-card"] { border-color: rgba(255,255,255,.12) !important; border-radius: 18px !important; }
+        @media(prefers-reduced-transparency:reduce) { [data-niu-studio="light-nav"] { background-color:#fff !important; -webkit-backdrop-filter:none; backdrop-filter:none; } }
       `;
       (document.head || document.documentElement).appendChild(style);
-      const color = c => { const m = c.match(/^rgba?\(([^)]+)\)$/); if (!m) return null; const a=m[1].split(',').map(Number); return a.length>=3 && a.every(Number.isFinite) && (a[3]===undefined || a[3]>.25) ? a : null; };
+      const rgb = value => { const m = value.match(/^rgba?\(([^)]+)\)$/); if (!m) return null; const p=m[1].split(',').map(Number); return p.length>=3 && p.every(Number.isFinite) && (p[3]===undefined||p[3]>.8) ? p.slice(0,3) : null; };
+      let pending = false;
       function scan() {
-        const nodes = document.querySelectorAll('div,section,article,main,header,footer,nav,aside,form,li,button,a,td,th,input,select,textarea,[role="dialog"],[role="tablist"]');
-        for (const el of nodes) {
-          if (el.hasAttribute('data-niu-surface')) continue;
-          const cs=getComputedStyle(el), rect=el.getBoundingClientRect();
-          const rgb=color(cs.backgroundColor);
-          if(rect.width<24 || rect.height<20) continue;
-          const gradient=cs.backgroundImage.includes('gradient(') && !cs.backgroundImage.includes('url(');
-          if(!rgb && !gradient) continue;
-          if(cs.backgroundImage.includes('url(')) continue;
-          const tint=rgb || [255,255,255];
-          const neutral=Math.min(...tint.slice(0,3))>=225;
-          const tag=el.tagName, role=el.getAttribute('role');
-          const cls=typeof el.className==='string'?el.className:'';
-          let kind='glass';
-          if (/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(tag)) kind='field';
-          else if (tag==='NAV'||tag==='HEADER'||tag==='FOOTER'||role==='tablist'||((cs.position==='fixed'||cs.position==='sticky')&&rect.width>innerWidth*.7&&rect.height<150)) kind='nav';
-          else if(role!=='dialog' && (tag==='MAIN'||/^(app|root)$/.test(el.id)|| (rect.width>=innerWidth*.95 && rect.height>=innerHeight*.75 && cs.position==='static' && !/modal|dialog|popup/i.test(cls)))) kind='root';
-          if(kind==='root' && !neutral) kind='glass';
-          const alpha=neutral ? .24 : .64;
-          el.style.setProperty('--niu-tint', 'rgba('+tint.slice(0,3).join(',')+','+alpha+')');
-          if(gradient) {
-            const softened=cs.backgroundImage.replace(/rgba?\(([^)]+)\)/g,(whole,parts)=>{
-              const v=parts.split(',').map(Number);
-              if(v.length<3||!v.every(Number.isFinite))return whole;
-              return 'rgba('+v.slice(0,3).join(',')+','+((v[3]??1)*.65)+')';
-            });
-            el.style.setProperty('--niu-gradient',softened);
-            el.setAttribute('data-niu-gradient','1');
-          }
-          el.setAttribute('data-niu-surface',kind);
+        const body = document.body; if (!body) return;
+        const bg = rgb(getComputedStyle(body).backgroundColor) || rgb(getComputedStyle(document.documentElement).backgroundColor);
+        const light = bg && Math.min(...bg)>220;
+        if(light) document.documentElement.setAttribute('data-niu-studio-light','1');
+        else document.documentElement.removeAttribute('data-niu-studio-light');
+        // Only style neutral, already rounded surfaces; keep status colors, controls, text and layout intact.
+        const candidates = document.querySelectorAll('article,section,div,header,footer,nav,[role="dialog"],[role="tablist"]');
+        for (const el of Array.from(candidates).slice(0,1800)) {
+          if (el.matches('input,button,a,select,textarea') || el.closest('button,a,[role="button"]')) continue;
+          const r=el.getBoundingClientRect(), c=getComputedStyle(el);
+          if(r.width<100 || r.height<40 || c.backgroundImage!=='none' || (r.width>=innerWidth*.97 && r.height>=innerHeight*.70)) continue;
+          const p=rgb(c.backgroundColor);
+          if(!p || Math.max(...p)-Math.min(...p)>20) continue;
+          const nav=el.matches('header,footer,nav,[role="tablist"]') || ((c.position==='fixed'||c.position==='sticky') && r.width>innerWidth*.75 && r.height<125);
+          const rounded=parseFloat(c.borderTopLeftRadius)>=8;
+          if(!nav && !rounded) continue;
+          const mode=Math.min(...p)>=226 ? (nav?'light-nav':'light-card') : (Math.max(...p)<=65 && rounded ? 'dark-card' : '');
+          if(mode && el.getAttribute('data-niu-studio')!==mode) el.setAttribute('data-niu-studio',mode);
         }
       }
-      let queued=false;
-      function schedule(){ if(queued)return; queued=true; requestAnimationFrame(()=>{queued=false;scan();}); }
-      new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','hidden']});
-      addEventListener('resize',schedule);
-      addEventListener('pageshow',schedule);
+      function schedule(){ if(pending)return; pending=true; requestAnimationFrame(()=>{pending=false;scan();}); }
+      new MutationObserver(records=>{ for(const r of records){ if(r.type==='attributes' && r.target instanceof Element){r.target.removeAttribute('data-niu-studio');} } schedule(); }).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style']});
+      addEventListener('pageshow',schedule); addEventListener('resize',schedule);
       scan();
     })();
     """#

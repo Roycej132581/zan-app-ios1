@@ -459,15 +459,19 @@ private struct WallpaperControls: View {
     }
 }
 
+private let studioAccent = Color(red: 0.08, green: 0.36, blue: 0.29)
+
 private struct WallpaperBackground: View {
     let image: UIImage?
     let remote: NativeRemoteConfiguration
     @AppStorage("niu.native.theme") private var theme = "system"
     @AppStorage("niu.native.wallpaperBlur") private var blurAmount = 0.0
+    @AppStorage("niu.native.studioWhite") private var studioWhite = true
+    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                LinearGradient(colors: theme == "gold" ? [Color(red: 0.25, green: 0.19, blue: 0.09), Color(red: 0.08, green: 0.08, blue: 0.09), .black] : [remote.accent.opacity(0.16), .purple.opacity(0.08), Color(uiColor: .systemBackground)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                LinearGradient(colors: theme == "gold" ? [Color(red: 0.25, green: 0.19, blue: 0.09), Color(red: 0.08, green: 0.08, blue: 0.09), .black] : (studioWhite ? (colorScheme == .dark ? [Color(uiColor: .systemBackground), studioAccent.opacity(0.16), Color(uiColor: .systemBackground)] : [.white, Color(red: 0.96, green: 0.97, blue: 0.97), .white]) : [remote.accent.opacity(0.16), .purple.opacity(0.08), Color(uiColor: .systemBackground)]), startPoint: .topLeading, endPoint: .bottomTrailing)
                 if let image = image {
                     Image(uiImage: image).resizable().scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height).blur(radius: min(max(blurAmount, 0), 24)).clipped()
@@ -487,8 +491,15 @@ private struct WallpaperBackground: View {
 }
 
 private struct GlassPanel: ViewModifier {
+    @AppStorage("niu.native.studioWhite") private var studioWhite = true
+    @Environment(\.colorScheme) private var colorScheme
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
+        if studioWhite {
+            content
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+                .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.055), lineWidth: 1))
+                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.12 : 0.055), radius: 12, x: 0, y: 5)
+        } else if #available(iOS 26.0, *) {
             content.glassEffect(.regular, in: .rect(cornerRadius: 24))
         } else {
             content.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
@@ -502,6 +513,7 @@ private struct NativeHome: View {
     let openSettings: () -> Void
     let openMessages: () -> Void
     @AppStorage("niu.native.theme") private var theme = "system"
+    @AppStorage("niu.native.studioWhite") private var studioWhite = true
     @State private var purchaseError = false
     @State private var openingPurchase = false
 
@@ -528,14 +540,39 @@ private struct NativeHome: View {
                 VStack(alignment: .leading, spacing: 20) {
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("NIUNIU CLOUD").font(.caption.weight(.semibold)).tracking(3).foregroundStyle(theme == "gold" ? Color(red: 0.83, green: 0.68, blue: 0.36) : status.remote.accent)
+                            Text("NIUNIU CLOUD").font(.caption.weight(.semibold)).tracking(3).foregroundStyle(theme == "gold" ? Color(red: 0.83, green: 0.68, blue: 0.36) : (studioWhite ? studioAccent : status.remote.accent))
                             Text("牛哞哞云").font(.system(size: 34, weight: .bold))
-                            Text("V7.4 · 旗舰版").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            Text("V7.5 · 白色 UI 测试版").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                             Text(String((status.remote.homeSubtitle ?? "你的专属云端成长助手").prefix(100))).font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button(action: openMessages) { Image(systemName: "bell.badge").font(.system(size: 25)).padding(14) }.buttonStyle(.borderless).accessibilityLabel("消息中心")
                     }.padding(.top, 8)
+                    if studioWhite {
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label("NIUNIU WORKSPACE", systemImage: "circle.hexagongrid.fill")
+                                    .font(.caption2.weight(.semibold)).tracking(1)
+                                    .foregroundStyle(.secondary)
+                                Text("你的云端工作台").font(.title2.weight(.semibold))
+                                Text("管理账号、任务与服务").font(.footnote).foregroundStyle(.secondary)
+                                Button(action: openBusiness) {
+                                    Label("进入业务", systemImage: "arrow.up.right")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 16).padding(.vertical, 11)
+                                        .background(studioAccent, in: Capsule())
+                                }.buttonStyle(.plain)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "cloud.fill")
+                                .font(.system(size: 48, weight: .light))
+                                .foregroundStyle(studioAccent.opacity(0.68))
+                                .frame(width: 68, height: 68)
+                                .background(studioAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 22))
+                                .accessibilityHidden(true)
+                        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
+                    }
                     FlagshipQuickActions(openBusiness: openBusiness, openMessages: openMessages, openSettings: openSettings)
                     ForEach(status.remote.visibleCards, id: \.self) { card in
                         switch card {
@@ -563,6 +600,7 @@ private struct NativeHome: View {
                                 SupportPanel(config: status.support)
                             }
                         case .business:
+                            if !studioWhite {
                             VStack(alignment: .leading, spacing: 14) {
                                 Label("云端业务", systemImage: "cloud.fill").font(.headline)
                                 Text("账号管理 · 等级成长 · 会员任务").font(.subheadline)
@@ -572,6 +610,7 @@ private struct NativeHome: View {
                                         .font(.headline).frame(maxWidth: .infinity)
                                 }.buttonStyle(.borderedProminent).tint(status.remote.accent)
                             }.padding(20).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
+                            }
                         case .announcement:
                             VStack(alignment: .leading, spacing: 10) {
                                 Label("系统公告", systemImage: "megaphone").font(.headline)
@@ -593,6 +632,7 @@ private struct NativeHome: View {
                     Text("业务数据以网站实际显示为准").font(.footnote).foregroundStyle(.secondary)
                 }.padding(20)
             }
+            .tint(studioWhite ? studioAccent : status.remote.accent)
             .background(WallpaperBackground(image: status.backgroundImage, remote: status.remote))
             .navigationBarHidden(true)
             .alert("无法打开购买链接", isPresented: $purchaseError) {
@@ -727,6 +767,7 @@ private struct NativeSettings: View {
     @AppStorage("niu.native.appLock") private var appLock = false
     @AppStorage("niu.native.theme") private var theme = "system"
     @AppStorage("niu.native.wallpaperBlur") private var blurAmount = 0.0
+    @AppStorage("niu.native.studioWhite") private var studioWhite = true
     @State private var lockPending = false
     @State private var message: String?
     @State private var showMessage = false
@@ -743,6 +784,8 @@ private struct NativeSettings: View {
                     }
                 }
                 Section(header: Text("外观与安全")) {
+                    Toggle("新版白色原生界面", isOn: $studioWhite)
+                    Text("业务页面可在右上角菜单切回原网页兼容模式。").font(.footnote).foregroundStyle(.secondary)
                     if status.remote.customWallpaperEnabled != false || status.backgroundImage != nil {
                         WallpaperControls(status: status)
                         if status.backgroundImage != nil {
@@ -822,7 +865,7 @@ private struct FlagshipQuickActions: View {
     private func shortcut(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 8) {
-                Image(systemName: icon).font(.title2)
+                Image(systemName: icon).font(.title2.weight(.medium)).frame(width: 42, height: 42).background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 13))
                 Text(title).font(.caption.weight(.medium)).multilineTextAlignment(.center)
             }.padding(.vertical, 16).frame(maxWidth: .infinity)
                 .modifier(GlassPanel())
