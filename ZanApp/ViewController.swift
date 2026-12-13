@@ -477,6 +477,25 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         '[data-niu76="account-actions"] > * {width:auto !important;min-width:0 !important;border-radius:14px !important;}',
         '[data-niu76="notice"] {border-radius:22px !important;background-color:#fff !important;border-color:#e8eeeb !important;box-shadow:0 3px 14px rgba(20,42,39,.045) !important;}',
         '[data-niu76="notice-row"] {border-radius:12px !important;padding-top:10px !important;padding-bottom:10px !important;}',
+        'html[data-niu-light76] [data-niu76="page-header"],html[data-niu-light76] [data-niu76="settings-group"],html[data-niu-light76] [data-niu76="shop-section"] {background-color:#fff !important;background-image:none !important;border:1px solid #edf0ee !important;border-radius:22px !important;box-shadow:0 3px 14px rgba(20,42,39,.04) !important;}',
+        'html[data-niu-light76] [data-niu76="qq-card"] {background-color:#fff !important;border:1px solid #e5ece8 !important;border-radius:22px !important;box-shadow:0 4px 18px rgba(20,42,39,.05) !important;}',
+        '[data-niu76="qq-details"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:0 !important;border-radius:14px !important;}',
+        'html[data-niu-light76] [data-niu76="qq-details"],html[data-niu-light76] [data-niu76="computer-row"] {background-color:#f7f8f8 !important;border-color:#e8edeb !important;}',
+        '[data-niu76="qq-details"] > * {min-width:0 !important;box-sizing:border-box !important;}',
+        '[data-niu76="qq-actions"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px !important;}',
+        '[data-niu76="qq-actions"] > *,[data-niu76="header-actions"] > * {width:auto !important;min-width:0 !important;min-height:44px !important;border-radius:14px !important;}',
+        '[data-niu76="header-actions"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px !important;}',
+        'html[data-niu-light76] [data-niu76="shop-product"] {background-color:#fff !important;background-image:none !important;border:1px solid #e7ece9 !important;border-radius:17px !important;box-shadow:0 2px 7px rgba(20,42,39,.035) !important;}',
+        '[data-niu76="shop-product"] {box-sizing:border-box !important;min-height:64px !important;padding:10px 12px !important;}',
+        '[data-niu76="shop-product"] button {border-radius:14px !important;min-height:44px !important;}',
+        '[data-niu76="shop-filter"] {display:flex !important;flex-wrap:wrap !important;gap:6px !important;}',
+        '[data-niu76="shop-filter"] > * {min-width:0 !important;max-width:100% !important;border-radius:12px !important;}',
+        '[data-niu76="fund-grid"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px !important;}',
+        '[data-niu76="fund-item"] {display:flex !important;align-items:center !important;justify-content:flex-start !important;gap:8px !important;min-width:0 !important;min-height:44px !important;width:auto !important;border-radius:13px !important;padding:7px 10px !important;box-sizing:border-box !important;}',
+        'html[data-niu-light76] [data-niu76="fund-item"] {background-color:#f6f8f7 !important;}',
+        '[data-niu76="settings-row"] {min-height:46px !important;border-radius:12px !important;}',
+        '[data-niu76="empty-like"] {min-height:150px !important;display:flex !important;align-items:center !important;justify-content:center !important;text-align:center !important;border-radius:22px !important;}',
+        'html[data-niu-light76] [data-niu76="empty-like"] {background-color:#fff !important;border:1px solid #edf0ee !important;}',
         '[data-niu76="dialog"] {border-radius:24px !important;border-color:#e4e9e6 !important;}',
         '@media(max-width:340px){[data-niu76="quick-item"]{padding:7px 6px !important;gap:5px !important;font-size:12px !important;}}',
         '@media(prefers-reduced-transparency:reduce){[data-niu76="bottom"]{background:#fff !important;-webkit-backdrop-filter:none;backdrop-filter:none;}}'
@@ -549,6 +568,48 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               }
               matches.sort((a,b)=>b.matched.length-a.matched.length||a.area-b.area);
               if(matches.length){const m=matches[0];mark(map,m.e,'quick-grid');for(const k of m.matched){mark(map,k,'quick-item');const parts=children(k);if(parts.length===2){const txt=parts.find(x=>label(x)===label(k));const icon=parts.find(x=>x!==txt&&x.querySelector('svg,img,i'));if(txt&&icon){mark(map,txt,'quick-text');mark(map,icon,'quick-icon');}}}}
+            }
+            // Page adapters use the visible labels from the actual device screenshots.
+            // No text, prices, balances, account data, hrefs, forms or event handlers are replaced.
+            const fund=['余额充值','佣金记录','交易记录','提现管理','卡密兑换','我的卡密'];
+            const settings=['系统消息','公告中心','管理下级','分站域名','网站配置','个人资料','VIP等级','推广链接','帮助中心','幸运抽奖','退出登录'];
+            const filters=['等级加速/豪华全套','群管助手/独立群管','云端助手/多种功能','电脑代挂/只挂电脑'];
+            const whole=normalize(body.innerText);
+            const page=whole.includes('资金管理')&&whole.includes('账户与服务')?'profile':whole.includes('商品商城')&&whole.includes('服务套餐')?'shop':whole.includes('秒赞助手')&&whole.includes('暂无秒赞账号')?'like':whole.includes('云端代挂')&&whole.includes('找回QQ')?'qq':whole.includes('快捷操作')?'home':'other';
+            window.__niuLayoutStats77.page=page;
+            const areas=nodes.filter(e=>{if(!visible(e)||protectedArea(e))return false;const r=e.getBoundingClientRect();return r.width>=innerWidth*.53&&r.height>=28&&r.height<Math.max(innerHeight*1.4,600);});
+            // Choose the innermost matching container; never classify the full page as a card.
+            const select=(predicate,kind)=>{
+              const hits=areas.filter(e=>predicate(label(e),e));
+              for(const e of hits)if(!hits.some(k=>k!==e&&e.contains(k)))map.set(e,kind);
+            };
+            const pair=(kids,a,b)=>kids.length===2&&kids.some(k=>label(k)===a)&&kids.some(k=>label(k)===b);
+            if(page==='qq'){
+              select((t,e)=>t.includes('云端代挂')&&t.includes('找回QQ')&&t.includes('添加QQ')&&t.length<150,'page-header');
+              select((t,e)=>['分类','登录节点','协议','到期'].every(x=>t.includes(x))&&(t.includes('补挂')||t.includes('登录'))&&(t.includes('电脑离线')||t.includes('电脑在线'))&&t.length<420&&e.getBoundingClientRect().height>160,'qq-card');
+              select((t,e)=>['分类','登录节点','协议','到期'].every(x=>t.includes(x))&&!t.includes('电脑离线')&&!t.includes('电脑在线')&&t.length<170&&children(e).length===4,'qq-details');
+              select((t,e)=>(t.includes('电脑离线')||t.includes('电脑在线'))&&t.includes('登录电脑')&&t.length<45,'computer-row');
+              for(const e of areas){const kids=children(e);if(pair(kids,'找回QQ','添加QQ'))map.set(e,'header-actions');else if(pair(kids,'补挂','下线')||pair(kids,'登录','二次登录'))map.set(e,'qq-actions');}
+            }
+            if(page==='like'){
+              select((t,e)=>t.includes('秒赞助手')&&t.includes('添加QQ')&&!t.includes('暂无秒赞账号')&&t.length<70,'page-header');
+              select((t,e)=>t==='暂无秒赞账号'&&e.getBoundingClientRect().height>=60,'empty-like');
+            }
+            if(page==='shop'){
+              select((t,e)=>t.includes('商品商城')&&t.includes('账户余额')&&t.includes('会员等级')&&t.includes('在线购买')&&t.length<350,'page-header');
+              select((t,e)=>t.includes('服务套餐')&&t.includes('云端代挂')&&t.includes('秒赞助手')&&t.includes('购买')&&t.length<1500,'shop-section');
+              select((t,e)=>/¥|￥/.test(t)&&t.endsWith('购买')&&t.length<110&&e.getBoundingClientRect().height>=42&&Array.from(e.querySelectorAll('button,a,[role="button"],div,span')).some(k=>label(k)==='购买'),'shop-product');
+              for(const e of areas){const kids=children(e);if(kids.length>=2&&kids.length<=5&&kids.filter(k=>filters.includes(label(k))).length===kids.length)map.set(e,'shop-filter');}
+            }
+            if(page==='profile'){
+              for(const e of areas){
+                const kids=children(e);
+                if(kids.length===6&&fund.every(t=>kids.some(k=>label(k)===t))){map.set(e,'fund-grid');kids.forEach(k=>map.set(k,'fund-item'));}
+              }
+              for(const group of ['资金管理','消息中心','高级功能','账户与服务']){
+                select((t,e)=>t.startsWith(group)&&t.length>group.length+6&&t.length<220&&settings.concat(fund).filter(x=>t.includes(x)).length>=2,'settings-group');
+              }
+              for(const e of areas){if(settings.includes(label(e))&&e.getBoundingClientRect().height>=32&&e.getBoundingClientRect().height<=76&&!map.has(e))map.set(e,'settings-row');}
             }
             for(const e of nodes){
               if(!light||map.has(e)||!visible(e))continue;
@@ -623,6 +684,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         'layout_style='+String(!!style)+' rules='+String(rules),
         'layout_light='+String(stats.light),
         'layout_known_quick_labels='+String(stats.knownQuickLabels||0),
+        'layout_page='+String(stats.page||'unknown'),
         'layout_matches='+JSON.stringify(stats.counts||{}),
         'layout_grid='+String(computed?computed.display:'none')+' columns='+String(computed?computed.gridTemplateColumns:'none'),
         'remote_style_present='+String(!!remote)
