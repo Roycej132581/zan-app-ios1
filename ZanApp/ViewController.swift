@@ -16,7 +16,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private let diagnosticsKey = "niu.web.diagnostics.v73"
     private let migrationKey = "niu.web.migration.v73"
     // Disable remote CSS by default in this comparison build. Native remote configuration is unaffected.
-    private var remoteStyleEnabled = UserDefaults.standard.bool(forKey: "niu.web.remoteStyleEnabled.v80")
+    private var remoteStyleEnabled = UserDefaults.standard.bool(forKey: "niu.web.remoteStyleEnabled.v82")
     // A bounded recovery attempt only for a safe GET of the business homepage.
     private var compatibilityMode = UserDefaults.standard.bool(forKey: "niu.web.compatibilityMode.v71")
     private var attemptedHomeRecovery = false
@@ -116,7 +116,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
             UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
-            UIAction(title: "启用 V8.1 原网页美化并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
+            UIAction(title: "启用 V8.2 原网页新设计并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
             UIAction(title: remoteStyleEnabled ? "关闭远程网页样式" : "启用远程网页样式", image: UIImage(systemName: "paintbrush")) { [weak self] _ in self?.toggleRemoteWebStyle() },
             UIAction(title: "采集当前网页结构（脱敏）", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in self?.collectWebStructure() },
             UIAction(title: "网页布局诊断报告", image: UIImage(systemName: "stethoscope")) { [weak self] _ in self?.showWebDiagnostics() },
@@ -339,7 +339,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private func toggleRemoteWebStyle() {
         remoteStyleEnabled.toggle()
-        UserDefaults.standard.set(remoteStyleEnabled, forKey: "niu.web.remoteStyleEnabled.v80")
+        UserDefaults.standard.set(remoteStyleEnabled, forKey: "niu.web.remoteStyleEnabled.v82")
         if !remoteStyleEnabled {
             remoteCSS = nil
             UserDefaults.standard.removeObject(forKey: "niu.remoteCSS.v5")
@@ -593,322 +593,185 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private static let glassScript = #"""
     (() => {
-      if (location.origin !== 'https://zan.78dgw.cn' || window.__niuLayout76) return;
-      window.__niuLayout76 = true;
-      window.__niuLayoutStats77 = {state:"started",scans:0};
-      const style = document.createElement('style');
-      style.id = 'niu-layout-76';
-      style.textContent = [
-        "html[data-niu-light76] body {background-color:#f2f4f7 !important; -webkit-font-smoothing:antialiased;}",
-        "html[data-niu-light76] [data-niu80-tone=\"surface\"] {background-color:#ffffff !important;border-radius:20px !important;box-shadow:0 0 0 1px rgba(31,50,67,.075),0 5px 18px rgba(31,50,67,.055) !important;}",
-        "html[data-niu-light76] [data-niu80-tone=\"inset\"] {background-color:#f3f5f7 !important;border-radius:14px !important;box-shadow:inset 0 0 0 1px rgba(31,50,67,.055) !important;}",
-        "html[data-niu-light76] [data-niu80-tone=\"tile\"] {background-color:#fff !important;border-radius:16px !important;box-shadow:inset 0 0 0 1px rgba(31,50,67,.09),0 2px 7px rgba(31,50,67,.045) !important;}",
-        "html[data-niu-light76] [data-niu80-tone=\"nav\"] {background-color:rgba(255,255,255,.94) !important;border-radius:23px !important;box-shadow:0 0 0 1px rgba(31,50,67,.08),0 6px 20px rgba(31,50,67,.10) !important;-webkit-backdrop-filter:blur(16px) saturate(130%);backdrop-filter:blur(16px) saturate(130%);}",
-        "[data-niu80-tone=\"accent\"] {border-radius:18px !important;box-shadow:0 4px 15px rgba(31,50,67,.09) !important;}",
-        "[data-niu80-tone=\"control\"] {border-radius:12px !important;box-shadow:0 1px 3px rgba(31,50,67,.07) !important;}",
-        "[data-niu80-tone=\"icon\"] {border-radius:10px !important;}",
-        "[data-niu80-tone=\"row\"] {border-radius:10px !important;}",
-        "[data-niu76=\"qq-card\"][data-niu80-tone] {border-radius:20px !important;}",
-        "[data-niu76=\"qq-actions\"] > [data-niu80-tone=\"control\"],[data-niu76=\"header-actions\"] > [data-niu80-tone=\"control\"] {border-radius:12px !important;}",
-        "[data-niu76=\"bottom-item\"][data-niu80-tone] {border-radius:16px !important;}",
-        "[data-niu76=\"scroll-area\"] {scroll-padding-bottom:90px !important;}",
-        "html[data-niu76-fixed-nav] {scroll-padding-bottom:90px !important;}",
-        "@media(prefers-reduced-transparency:reduce){html[data-niu-light76] [data-niu80-tone=\"nav\"]{background-color:#fff !important;-webkit-backdrop-filter:none;backdrop-filter:none;}}"
-      ].join('\n');
-      (document.head || document.documentElement).appendChild(style);
-      const quick = ['添加QQ','购买商品','佣金记录','提现管理','系统消息','卡密兑换','卡密生成','幸运抽奖','VIP等级','推广链接','帮助中心','抖音火花'];
-      const tabs = ['首页','QQ','秒赞','商城','我的'];
-      const normalize = x => (x || '').replace(/\s+/g,'').trim();
-      const label = e => normalize(e.innerText || e.textContent);
-      const visible = e => {const r=e.getBoundingClientRect();return r.width>12&&r.height>10&&getComputedStyle(e).visibility!=='hidden';};
-      const protectedArea = e => !!e.closest('form,[role="dialog"],[aria-modal="true"],[contenteditable="true"]');
-      const mark = (map,e,kind) => { if(e && !map.has(e)) map.set(e,kind); };
-      const rgb = value => { const m=value.match(/^rgba?\(([^)]+)\)$/);if(!m)return null;const a=m[1].split(',').map(Number);return a.length>=3&&a.every(Number.isFinite)&&(a[3]===undefined||a[3]>.8)?a.slice(0,3):null; };
-      const white = c => {const a=rgb(c.backgroundColor);return a&&Math.min(...a)>=222&&Math.max(...a)-Math.min(...a)<24;};
-      const children = e => Array.from(e.children).filter(x=>visible(x));
-      let previous = new Map(), previousTone = new Map(), timer = 0;
+      if(location.origin!=='https://zan.78dgw.cn'||window.__niuLayout76)return;
+      window.__niuLayout76=true;
+      const stats=window.__niuLayoutStats77={state:'started',scans:0,page:'unknown',counts:{}};
+      const style=document.createElement('style');
+      style.id='niu-layout-76';
+      const css=[
+        'html[data-niu-light76] [data-niu76="page-shell"] {background:#f2f4f7 !important;scroll-padding-bottom:88px !important;}',
+        'html[data-niu-light76] [data-niu76="page-root"] {gap:12px !important;min-width:0 !important;}',
+        'html[data-niu-light76] [data-niu76="panel"],html[data-niu-light76] [data-niu76="page-header"],html[data-niu-light76] [data-niu76="qq-card"],html[data-niu-light76] [data-niu76="settings-group"],html[data-niu-light76] [data-niu76="shop-section"],html[data-niu-light76] [data-niu76="like-header"],html[data-niu-light76] [data-niu76="empty-like"] {background:#fff !important;border-radius:20px !important;box-shadow:0 3px 12px rgba(30,50,75,.06) !important;outline:1px solid rgba(45,65,90,.07);outline-offset:-1px;box-sizing:border-box !important;}',
+        'html[data-niu-light76] [data-niu76="page-header"] {padding:14px !important;gap:12px !important;}',
+        'html[data-niu-light76] [data-niu76="page-header"] h1,html[data-niu-light76] [data-niu76="like-header"] h1 {font-size:22px !important;line-height:1.25 !important;letter-spacing:-.4px !important;}',
+        'html[data-niu-light76] [data-niu76="quick-section"] {background:#fff !important;border-radius:20px !important;padding:14px !important;box-shadow:0 3px 12px rgba(30,50,75,.05) !important;}',
+        'html[data-niu-light76] [data-niu76="quick-grid"],html[data-niu-light76] [data-niu76="fund-grid"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px !important;}',
+        'html[data-niu-light76] [data-niu76="quick-item"],html[data-niu-light76] [data-niu76="fund-item"] {display:flex !important;flex-direction:row !important;justify-content:flex-start !important;align-items:center !important;gap:9px !important;min-width:0 !important;width:auto !important;max-width:none !important;min-height:46px !important;height:auto !important;padding:7px 10px !important;background:#f4f6f8 !important;border-radius:13px !important;box-shadow:none !important;border:1px solid #e8edf2 !important;box-sizing:border-box !important;}',
+        'html[data-niu-light76] [data-niu76="quick-item"] > span:last-child,html[data-niu-light76] [data-niu76="fund-item"] > span:last-child {font-size:13px !important;line-height:1.4 !important;white-space:normal !important;min-width:0 !important;}',
+        'html[data-niu-light76] [data-niu76="quick-item"] > span:first-child,html[data-niu-light76] [data-niu76="fund-item"] > span:first-child {flex:0 0 30px !important;width:30px !important;height:30px !important;max-width:30px !important;max-height:30px !important;border-radius:9px !important;}',
+        'html[data-niu-light76] [data-niu76="home-actions"] {grid-template-columns:repeat(3,minmax(0,1fr)) !important;gap:7px !important;}',
+        'html[data-niu-light76] [data-niu76="home-actions"] > a {min-width:0 !important;min-height:44px !important;border-radius:12px !important;box-shadow:none !important;}',
+        'html[data-niu-light76] [data-niu76="qq-list"] {display:grid !important;grid-template-columns:minmax(0,1fr) !important;gap:12px !important;align-items:stretch !important;}',
+        'html[data-niu-light76] [data-niu76="qq-card"] {display:flex !important;flex-direction:column !important;align-items:stretch !important;width:100% !important;min-width:0 !important;max-width:100% !important;height:auto !important;min-height:0 !important;margin:0 !important;overflow:visible !important;}',
+        'html[data-niu-light76] [data-niu76="qq-head"] {padding:12px 14px !important;border-radius:20px 20px 0 0 !important;min-height:0 !important;height:auto !important;gap:8px !important;}',
+        'html[data-niu-light76] [data-niu76="qq-details"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:6px !important;margin:8px 12px 0 !important;padding:0 !important;background:transparent !important;border:0 !important;box-shadow:none !important;overflow:visible !important;}',
+        'html[data-niu-light76] [data-niu76="qq-detail-row"] {display:grid !important;grid-template-columns:minmax(0,1fr) !important;gap:3px !important;min-width:0 !important;min-height:48px !important;padding:7px 9px !important;background:#f1f4f7 !important;border-radius:10px !important;border:0 !important;box-sizing:border-box !important;}',
+        'html[data-niu-light76] [data-niu76="qq-detail-row"] > dt {font-size:11px !important;min-width:0 !important;}',
+        'html[data-niu-light76] [data-niu76="qq-detail-row"] > dd {margin:0 !important;min-width:0 !important;overflow-wrap:anywhere !important;}',
+        'html[data-niu-light76] [data-niu76="computer-row"] {margin:8px 12px 0 !important;padding:5px 8px 5px 10px !important;min-height:44px !important;background:#f2f5f7 !important;border-radius:12px !important;box-sizing:border-box !important;}',
+        'html[data-niu-light76] [data-niu76="computer-row"] > span {margin-left:auto !important;flex-shrink:0 !important;}',
+        'html[data-niu-light76] [data-niu76="computer-row"] button {min-height:36px !important;min-width:72px !important;}',
+        'html[data-niu-light76] [data-niu76="qq-actions"],html[data-niu-light76] [data-niu76="header-actions"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px !important;align-items:stretch !important;}',
+        'html[data-niu-light76] [data-niu76="qq-actions"] {padding:10px 12px 12px !important;}',
+        'html[data-niu-light76] [data-niu76="qq-actions"] > *,html[data-niu-light76] [data-niu76="header-actions"] > * {width:auto !important;min-width:0 !important;max-width:none !important;min-height:44px !important;height:auto !important;border-radius:12px !important;box-sizing:border-box !important;}',
+        'html[data-niu-light76] [data-niu76="like-header"] {padding:16px !important;gap:10px !important;}',
+        'html[data-niu-light76] [data-niu76="like-header"] > button {min-height:44px !important;border-radius:12px !important;}',
+        'html[data-niu-light76] [data-niu76="empty-like"] {display:grid !important;place-content:center !important;text-align:center !important;min-height:220px !important;padding:20px !important;font-size:15px !important;}',
+        'html[data-niu-light76] [data-niu76="shop-header"] {background:#fff !important;border-radius:20px !important;box-shadow:0 3px 12px rgba(30,50,75,.06) !important;}',
+        'html[data-niu-light76] [data-niu76="shop-section"] {padding:14px !important;gap:12px !important;}',
+        'html[data-niu-light76] [data-niu76="shop-section-head"] {display:flex !important;flex-direction:column !important;align-items:stretch !important;gap:8px !important;}',
+        'html[data-niu-light76] [data-niu76="shop-filter"] {max-width:100% !important;flex-wrap:wrap !important;gap:5px !important;}',
+        'html[data-niu-light76] [data-niu76="shop-filter"] > button {min-height:36px !important;border-radius:10px !important;white-space:normal !important;}',
+        'html[data-niu-light76] [data-niu76="shop-grid"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:9px !important;align-items:stretch !important;}',
+        'html[data-niu-light76] [data-niu76="shop-product"] {display:grid !important;grid-template-columns:minmax(0,1fr) !important;grid-template-rows:1fr auto !important;gap:10px !important;min-width:0 !important;max-width:100% !important;width:auto !important;min-height:124px !important;height:auto !important;padding:11px !important;background:#f5f7f9 !important;border-radius:15px !important;border:1px solid #e7edf3 !important;box-shadow:none !important;box-sizing:border-box !important;}',
+        'html[data-niu-light76] [data-niu76="shop-product"] > div {min-width:0 !important;max-width:100% !important;overflow-wrap:anywhere !important;}',
+        'html[data-niu-light76] [data-niu76="shop-purchase-row"] {display:grid !important;grid-template-columns:minmax(0,1fr) !important;gap:6px !important;justify-content:stretch !important;min-width:0 !important;}',
+        'html[data-niu-light76] [data-niu76="shop-purchase-row"] > button {width:100% !important;min-height:44px !important;border-radius:11px !important;}',
+        '@media(max-width:360px){html[data-niu-light76] [data-niu76="shop-grid"] {grid-template-columns:minmax(0,1fr) !important;}}',
+        'html[data-niu-light76] [data-niu76="settings-group"] > header {padding:11px 14px !important;}',
+        'html[data-niu-light76] [data-niu76="settings-list"] {gap:0 !important;padding:0 8px 6px !important;}',
+        'html[data-niu-light76] [data-niu76="settings-list"] > li:not(:last-child) {border-bottom:1px solid #edf0f4 !important;}',
+        'html[data-niu-light76] [data-niu76="settings-row"] {min-height:48px !important;height:auto !important;padding:8px 10px !important;border-radius:10px !important;}',
+        'html[data-niu-light76] [data-niu76="bottom"] {background:rgba(255,255,255,.90) !important;border-radius:26px !important;box-shadow:0 5px 24px rgba(27,48,72,.14),inset 0 0 0 1px rgba(255,255,255,.9) !important;-webkit-backdrop-filter:blur(20px) saturate(150%) !important;backdrop-filter:blur(20px) saturate(150%) !important;}',
+        'html[data-niu-light76] [data-niu76="bottom-item"] {border-radius:18px !important;}',
+        'html[data-niu-light76] [data-niu76="bottom-item"] > span {font-size:12px !important;}',
+        'html[data-niu-light76] [data-niu76="top"] {background:rgba(255,255,255,.94) !important;box-shadow:0 1px 0 #e7edf2 !important;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);}',
+        'html[data-niu-light76] [data-niu76="guest-panel"] {background:#fff !important;border-radius:22px !important;box-shadow:0 4px 20px rgba(30,50,75,.08) !important;}',
+        'html[data-niu-light76] [data-niu76="guest-link"] {background:#f3f6f8 !important;border-radius:14px !important;margin-block:2px !important;}',
+        '@media(prefers-reduced-transparency:reduce){html[data-niu-light76] [data-niu76="bottom"]{background:#fff !important;-webkit-backdrop-filter:none !important;backdrop-filter:none !important;}}'
+      ];
+      style.textContent=css.join('\n');
+      (document.head||document.documentElement).appendChild(style);
+      const norm=t=>(t||'').replace(/\s+/g,'').trim();
+      const text=e=>norm(e.textContent);
+      const tabs=['首页','QQ','秒赞','商城','我的'];
+      const quick=['添加QQ','购买商品','佣金记录','提现管理','系统消息','卡密兑换','卡密生成','幸运抽奖','VIP等级','推广链接','帮助中心','抖音火花'];
+      const fund=['余额充值','佣金记录','交易记录','提现管理','卡密兑换','我的卡密'];
+      const groups=['资金管理','消息中心','高级功能','账户与服务'];
+      const protectedArea=e=>!!e.closest('form,[role="dialog"],[aria-modal="true"],[contenteditable],iframe');
+      const visible=e=>{if(!e||protectedArea(e))return false;const r=e.getBoundingClientRect(),c=getComputedStyle(e);return r.width>5&&r.height>5&&c.display!=='none'&&c.visibility!=='hidden';};
+      const kids=e=>Array.from(e.children);
+      const shape=(e,...names)=>{const c=kids(e);return c.length===names.length&&names.every((n,i)=>c[i].localName===n);};
+      const heading=(tag,t,root=document)=>Array.from(root.querySelectorAll(tag)).find(e=>visible(e)&&text(e)===t);
+      const child=(e,tag)=>kids(e).find(k=>k.localName===tag);
+      const allLinks=(e,labels)=>{const a=kids(e);return a.length>=2&&a.every(k=>k.localName==='a')&&labels.filter(t=>a.some(k=>text(k)===t)).length>=Math.min(3,labels.length)&&a.every(k=>shape(k,'span','span'));};
+      const fieldNames=['分类','登录节点','协议','到期','分组','有效期'];
+      const isAccount=e=>e.localName==='li'&&shape(e,'header','dl','div','footer')&&kids(child(e,'dl')).length>0&&kids(child(e,'dl')).every(k=>shape(k,'dt','dd'));
+      const fieldEvidence=e=>kids(child(e,'dl')).filter(k=>fieldNames.includes(text(child(k,'dt')))).length>=2;
+      const darkTheme=()=>{const h=document.documentElement,b=document.body;return [h,b].some(e=>['dark','night'].includes((e.getAttribute('data-theme')||'').toLowerCase())||e.classList.contains('dark')||e.classList.contains('theme-dark'))||getComputedStyle(b).colorScheme==='dark';};
+      let previous=new Map(),timer=0;
       function scan(){
         if(!document.body)return;
-        // Temporarily remove our own styling to classify the actual website theme and layout.
+        const map=new Map(),mark=(e,k)=>{if(e&&!protectedArea(e))map.set(e,k);};
         style.disabled=true;
         try {
-          const map=new Map(), body=document.body, bg=rgb(getComputedStyle(body).backgroundColor)||rgb(getComputedStyle(document.documentElement).backgroundColor);
-          const fg=rgb(getComputedStyle(body).color);
-          const light = bg ? Math.min(...bg)>190 : !!fg && Math.max(...fg)<140;
+          const light=!darkTheme();
           document.documentElement.toggleAttribute('data-niu-light76',light);
-          {
-            const allNodes=Array.from(body.querySelectorAll('div,section,article,nav,header,footer,ul,ol,main,[role="tablist"],[role="dialog"]'));
-            const nodes=allNodes.slice(0,3000);
-            // Match direct children, not replacement HTML: framework state and existing listeners remain attached.
-            for(const e of nodes) {
-              if(!visible(e)||protectedArea(e))continue;
-              const kids=children(e);
-              if(kids.length>=6&&kids.length<=16){
-                const labels=kids.map(label), hits=labels.filter(x=>quick.includes(x));
-                if(hits.length>=6 && new Set(hits).size===hits.length && hits.length>=kids.length-2) {
-                  mark(map,e,'quick-grid');
-                  for(const k of kids) {
-                    if(!quick.includes(label(k))) continue;
-                    mark(map,k,'quick-item');
-                    const parts=children(k);
-                    if(parts.length===2) {
-                      const txt=parts.find(x=>label(x)===label(k));
-                      const icon=parts.find(x=>x!==txt && !!x.querySelector('svg,img,i'));
-                      if(txt&&icon){mark(map,txt,'quick-text');mark(map,icon,'quick-icon');}
-                    }
-                  }
+          let page='unknown',root=null,nav=null,qqCount=0,qqExpected=0;
+          // The fixed navigation has five anchors AND an original indicator span.
+          for(const e of document.querySelectorAll('nav')){
+            if(!visible(e))continue;
+            const anchors=kids(e).filter(k=>k.localName==='a');
+            if(getComputedStyle(e).position==='fixed'&&anchors.length===5&&tabs.every(t=>anchors.some(a=>text(a)===t))&&anchors.every(a=>shape(a,'svg','span'))){
+              nav=e;mark(e,'bottom');anchors.forEach(a=>mark(a,'bottom-item'));break;
+            }
+          }
+          const qqHeading=heading('h1','云端代挂'),likeHeading=heading('h1','秒赞助手'),shopHeading=heading('h1','商品商城');
+          const quickHeading=heading('h2','快捷操作'),fundHeading=heading('h2','资金管理'),serviceHeading=heading('h2','账户与服务');
+          if(qqHeading){const header=qqHeading.closest('header');if(header&&header.parentElement?.localName==='section'){page='qq';root=header.parentElement;mark(header,'page-header');
+              const buttons=kids(header).find(e=>shape(e,'button','button')&&kids(e).some(k=>text(k)==='添加QQ'));
+              mark(buttons,'header-actions');
+              // Direct structural selector confirmed by the V8.1 device reports.
+              for(const ul of kids(root).filter(k=>k.localName==='ul')){
+                const items=kids(ul).filter(k=>k.localName==='li'),cards=items.filter(isAccount);
+                if(!cards.length||!cards.some(fieldEvidence))continue;
+                qqExpected+=items.length;qqCount+=cards.length;
+                if(cards.length===items.length)mark(ul,'qq-list');
+                for(const card of cards){
+                  mark(card,'qq-card');mark(child(card,'header'),'qq-head');
+                  const dl=child(card,'dl');mark(dl,'qq-details');kids(dl).forEach(e=>mark(e,'qq-detail-row'));
+                  const computer=kids(card)[2];
+                  if(shape(computer,'div','span')&&computer.querySelector('button'))mark(computer,'computer-row');
+                  const footer=child(card,'footer'),controls=kids(footer);
+                  if(controls.length===2&&controls.every(k=>k.matches('a,button')))mark(footer,'qq-actions');
                 }
               }
-              if(kids.length===5&&tabs.every(t=>kids.some(k=>label(k)===t))) {
-                const c=getComputedStyle(e),r=e.getBoundingClientRect();
-                const host=e.closest('nav,footer,[role="tablist"]');
-                if(host||c.position==='fixed'||c.position==='sticky'||r.bottom>=innerHeight-100){
-                  mark(map,e,'bottom');kids.forEach(k=>mark(map,k,'bottom-item'));
+          }}
+          if(page==='unknown'&&shopHeading){const header=shopHeading.closest('header'),main=header?.parentElement;
+            if(main&&main.localName==='main'){page='shop';root=main;mark(header,'shop-header');
+              const service=heading('h2','服务套餐',main),section=service?.closest('section');
+              if(section){mark(section,'shop-section');const head=service.closest('header')?.parentElement;if(head?.parentElement===section)mark(head,'shop-section-head');
+                for(const e of section.querySelectorAll('div')){
+                  const a=kids(e);
+                  if(a.length>=1&&a.every(k=>k.localName==='article'&&shape(k,'div','div')&&kids(k)[1].querySelector('button'))){
+                    mark(e,'shop-grid');
+                    for(const card of a){mark(card,'shop-product');mark(kids(card)[1],'shop-purchase-row');}
+                  }else if(a.length>=2&&a.length<=12&&a.every(k=>k.localName==='button')&&a.some(k=>/云端代挂|秒赞助手|等级加速|群管助手|云端助手|电脑代挂/.test(text(k))))mark(e,'shop-filter');
                 }
               }
-              if(kids.length===2&&kids.some(k=>label(k)==='登录')&&kids.some(k=>label(k)==='二次登录'))mark(map,e,'account-actions');
-            }
-            // A second pass locates the nearest grid ancestor of several known labels
-            // when the framework wraps each tile or includes additional actions.
-            if(!Array.from(map.values()).includes('quick-grid')){
-              const anchors=Array.from(body.querySelectorAll('a,button,div,span,p,li')).slice(0,4500).filter(e=>!protectedArea(e)&&visible(e)&&quick.includes(label(e))&&!children(e).some(k=>label(k)===label(e)));
-              const parents=new Set();
-              for(const a of anchors){let e=a.parentElement;for(let i=0;e&&i<5;i++,e=e.parentElement)parents.add(e);}
-              const matches=[];
-              for(const e of parents){
-                if(e===body||protectedArea(e)||!visible(e))continue;
-                const kids=children(e);if(kids.length<6||kids.length>18)continue;
-                const matched=kids.filter(k=>quick.includes(label(k)));
-                if(matched.length<6||new Set(matched.map(label)).size!==matched.length||matched.length<kids.length-3)continue;
-                matches.push({e,matched,area:e.getBoundingClientRect().width*e.getBoundingClientRect().height});
-              }
-              matches.sort((a,b)=>b.matched.length-a.matched.length||a.area-b.area);
-              if(matches.length){const m=matches[0];mark(map,m.e,'quick-grid');for(const k of m.matched){mark(map,k,'quick-item');const parts=children(k);if(parts.length===2){const txt=parts.find(x=>label(x)===label(k));const icon=parts.find(x=>x!==txt&&x.querySelector('svg,img,i'));if(txt&&icon){mark(map,txt,'quick-text');mark(map,icon,'quick-icon');}}}}
-            }
-            // Page adapters use the visible labels from the actual device screenshots.
-            // No text, prices, balances, account data, hrefs, forms or event handlers are replaced.
-            const fund=['余额充值','佣金记录','交易记录','提现管理','卡密兑换','我的卡密'];
-            const settings=['系统消息','公告中心','管理下级','分站域名','网站配置','个人资料','VIP等级','推广链接','帮助中心','幸运抽奖','退出登录'];
-            const filters=['等级加速/豪华全套','群管助手/独立群管','云端助手/多种功能','电脑代挂/只挂电脑'];
-            const whole=normalize(body.innerText);
-            const page=whole.includes('资金管理')&&whole.includes('账户与服务')?'profile':whole.includes('商品商城')&&whole.includes('服务套餐')?'shop':(whole.includes('秒赞助手')&&(whole.includes('暂无秒赞账号')||whole.includes('暂无账号')||whole.includes('添加QQ'))&&!whole.includes('商品商城'))?'like':whole.includes('云端代挂')&&whole.includes('找回QQ')?'qq':whole.includes('快捷操作')?'home':'other';
-            window.__niuLayoutStats77.page=page;
-            const areas=nodes.filter(e=>{if(!visible(e)||protectedArea(e))return false;const r=e.getBoundingClientRect();return r.width>=innerWidth*.53&&r.height>=28&&r.height<Math.max(innerHeight*1.4,600);});
-            // Choose the innermost matching container; never classify the full page as a card.
-            const select=(predicate,kind)=>{
-              const hits=areas.filter(e=>predicate(label(e),e));
-              for(const e of hits)if(!hits.some(k=>k!==e&&e.contains(k)))map.set(e,kind);
-            };
-            const pair=(kids,a,b)=>kids.length===2&&kids.some(k=>label(k)===a)&&kids.some(k=>label(k)===b);
-            if(page==='qq'){
-              select((t,e)=>t.includes('云端代挂')&&t.includes('找回QQ')&&t.includes('添加QQ')&&t.length<150,'page-header');
-              // QQ accounts are not limited to the generic first 3000 DOM nodes.
-              const qqNodes=allNodes.filter(e=>!protectedArea(e)&&visible(e));
-              const fieldGroups=[['分类','分组'],['登录节点','节点'],['协议'],['到期','有效期']];
-              const fieldCount=t=>fieldGroups.filter(group=>group.some(x=>t.includes(x))).length;
-              const computerCandidates=[],actionCandidates=[];
-              for(const e of qqNodes){
-                const kids=children(e);
-                if(pair(kids,'找回QQ','添加QQ')){map.set(e,'header-actions');continue;}
-                if(pair(kids,'补挂','下线')||pair(kids,'登录','二次登录')||pair(kids,'补挂','退出')||pair(kids,'重新登录','二次登录')){
-                  map.set(e,'qq-actions');actionCandidates.push(e);
-                }
-                const r=e.getBoundingClientRect();
-                if(r.width>=innerWidth*.50&&r.height>=22&&r.height<=130){
-                  const t=label(e);
-                  if(t.length<=70&&/电脑(?:离线|在线|未登录|已登录)/.test(t)&&/登录电脑|下线电脑|退出电脑|电脑下线|重新登录|电脑登录/.test(t))computerCandidates.push(e);
+            }}
+          if(page==='unknown'&&likeHeading){const header=likeHeading.closest('header'),main=header?.parentElement;
+            if(main?.localName==='main'){page='like';root=main;mark(header,'like-header');
+              for(const e of kids(main))if(e.localName==='div'&&['暂无秒赞账号','暂无账号'].includes(text(e)))mark(e,'empty-like');
+            }}
+          if(page==='unknown'&&fundHeading&&serviceHeading){const box=fundHeading.closest('header')?.parentElement;
+            if(box&&shape(box,'header','div')){page='profile';root=box.closest('section');mark(box,'settings-group');
+              const grid=kids(box)[1];if(allLinks(grid,fund)){mark(grid,'fund-grid');kids(grid).forEach(e=>mark(e,'fund-item'));}
+              for(const t of groups.slice(1)){const h=heading('h2',t),group=h?.closest('header')?.parentElement;
+                if(group&&shape(group,'header','ul')){mark(group,'settings-group');const list=child(group,'ul');mark(list,'settings-list');
+                  for(const li of kids(list))if(li.localName==='li'&&li.children.length===1&&li.firstElementChild.matches('a,button'))mark(li.firstElementChild,'settings-row');
                 }
               }
-              const innermost=items=>{const outer=new Set(),set=new Set(items);for(const item of items)for(let e=item.parentElement;e&&e!==body;e=e.parentElement)if(set.has(e))outer.add(e);return items.filter(e=>!outer.has(e));};
-              const actions=innermost(actionCandidates),computers=innermost(computerCandidates);
-              for(const e of computers)map.set(e,'computer-row');
-              const countAncestors=anchors=>{const m=new Map();for(const anchor of anchors){for(let e=anchor;e&&e!==body;e=e.parentElement)m.set(e,(m.get(e)||0)+1);}return m;};
-              const actionCounts=countAncestors(actions),pcCounts=countAncestors(computers);
-              const trace=[],cards=new Set();
-              for(const action of actions){
-                let card=null,chosenDepth=-1,trail=[];
-                let e=action.parentElement;
-                for(let depth=0;e&&e!==body&&e!==document.documentElement&&depth<14;depth++,e=e.parentElement){
-                  const n=actionCounts.get(e)||0,pc=pcCounts.get(e)||0;
-                  if(n>1||pc>1)break;
-                  const r=e.getBoundingClientRect(),c=getComputedStyle(e),fc=fieldCount(label(e));
-                  if(trail.length<7)trail.push([Math.round(r.width),Math.round(r.height),fc,pc]);
-                  if(n===1&&fc>=3&&r.width>=innerWidth*.54&&r.height>=95&&!protectedArea(e)){
-                    if(pc===1||!card){card=e;chosenDepth=depth;}
-                    if(pc===1&&parseFloat(c.borderTopLeftRadius)>=8)break;
-                  }
-                }
-                if(trace.length<2)trace.push({depth:chosenDepth,ancestors:trail});
-                if(card)cards.add(card);
-              }
-              for(const card of cards){
-                map.set(card,'qq-card');
-                const info=Array.from(card.querySelectorAll('div,section,dl,ul,table')).filter(k=>{
-                  if(!visible(k)||protectedArea(k)||fieldCount(label(k))<3||(actionCounts.get(k)||0)||(pcCounts.get(k)||0))return false;
-                  const kids=children(k);if(kids.length<3||kids.length>6)return false;
-                  const matched=kids.map(x=>fieldGroups.findIndex(group=>group.some(v=>label(x).includes(v))));
-                  return new Set(matched.filter(i=>i>=0)).size>=3;
-                });
-                const details=info.find(k=>!info.some(o=>o!==k&&k.contains(o)));
-                if(details){map.set(details,'qq-details');for(const k of children(details))if(fieldCount(label(k))===1)map.set(k,'qq-detail-row');}
-              }
-              for(const parent of new Set(Array.from(cards).map(e=>e.parentElement).filter(Boolean))){
-                if(parent===body||parent===document.documentElement)continue;
-                const kids=children(parent);
-                if(kids.length&&kids.every(k=>cards.has(k))&&!map.has(parent))map.set(parent,'qq-list');
-              }
-              window.__niuLayoutStats77.qqCoverage={actionAnchors:actions.length,computerAnchors:computers.length,cards:cards.size,details:Array.from(map.values()).filter(k=>k==='qq-details').length};
-              window.__niuLayoutStats77.qqAnchorTrace=trace;
-            }
-            if(page==='like'){
-              select((t,e)=>t.includes('秒赞助手')&&t.includes('添加QQ')&&!t.includes('暂无秒赞账号')&&!t.includes('暂无账号')&&t.length<90,'like-header');
-              const emptyLabels=['暂无秒赞账号','暂无账号','暂无数据'];
-              const empties=Array.from(body.querySelectorAll('div,p,span,section')).slice(0,3500).filter(e=>visible(e)&&!protectedArea(e)&&emptyLabels.includes(label(e))&&!children(e).some(k=>label(k)===label(e)));
-              for(const leaf of empties){let candidate=null,e=leaf.parentElement;for(let d=0;e&&e!==body&&d<6;d++,e=e.parentElement){const r=e.getBoundingClientRect();if(!emptyLabels.includes(label(e))||protectedArea(e))break;if(r.width>=innerWidth*.55&&r.height>=50){candidate=e;break;}}if(candidate)map.set(candidate,'empty-like');}
-              for(const [header,kind] of Array.from(map.entries()))if(kind==='like-header'){const candidates=Array.from(header.querySelectorAll('button,a,[role="button"],div')).filter(e=>visible(e)&&label(e)==='添加QQ');const button=candidates.find(e=>e.matches('button,a,[role="button"]'))||candidates.find(e=>!candidates.some(k=>k!==e&&e.contains(k)));if(button)map.set(button,'like-add');}
-            }
-            if(page==='shop'){
-              select((t,e)=>t.includes('商品商城')&&t.includes('账户余额')&&t.includes('会员等级')&&t.includes('在线购买')&&t.length<350,'page-header');
-              select((t,e)=>t.includes('服务套餐')&&t.includes('云端代挂')&&t.includes('秒赞助手')&&t.includes('购买')&&t.length<1500,'shop-section');
-              select((t,e)=>/¥|￥/.test(t)&&t.endsWith('购买')&&t.length<110&&e.getBoundingClientRect().height>=42&&Array.from(e.querySelectorAll('button,a,[role="button"],div,span')).some(k=>label(k)==='购买'),'shop-product');
-              for(const e of areas){const kids=children(e);if(kids.length>=2&&kids.length<=5&&kids.filter(k=>filters.includes(label(k))).length===kids.length)map.set(e,'shop-filter');}
-              const products=Array.from(map.entries()).filter(([,kind])=>kind==='shop-product').map(([e])=>e);
-              const parents=new Set(products.map(e=>e.parentElement).filter(Boolean));
-              for(const parent of parents){
-                const kids=children(parent);
-                if(kids.length>=2&&kids.length<=24&&kids.every(e=>products.includes(e))&&!protectedArea(parent)){map.set(parent,'shop-grid');
-                  for(const product of kids){
-                    const buttons=Array.from(product.querySelectorAll('button,a,[role="button"]')).filter(e=>visible(e)&&label(e)==='购买');
-                    if(buttons.length===1)map.set(buttons[0],'shop-purchase');
-                  }
-                }
+            }}
+          if(page==='unknown'&&quickHeading){const section=quickHeading.closest('section');
+            if(section&&shape(section,'header','div')){page='home';root=section.parentElement?.closest('section');mark(section,'quick-section');
+              const grid=kids(section)[1];if(allLinks(grid,quick)){mark(grid,'quick-grid');kids(grid).forEach(e=>mark(e,'quick-item'));}
+              const manage=Array.from(document.querySelectorAll('a')).find(e=>visible(e)&&text(e)==='管理下级');
+              const actions=manage?.parentElement;
+              if(actions&&allLinks(actions,['管理下级','分站域名','网站配置'])){mark(actions,'home-actions');const card=actions.closest('section');if(card&&card!==root)mark(card,'panel');}
+            }}
+          if(page==='unknown'&&!nav){
+            for(const e of document.querySelectorAll('main nav')){
+              const a=kids(e);if(a.length===3&&a.every(k=>k.localName==='a'&&shape(k,'span','span','svg'))&&['云端代挂','秒赞助手','商品商城'].every(t=>a.some(k=>Array.from(k.querySelectorAll('strong')).some(s=>text(s)===t)))){
+                page='guest';mark(e.parentElement,'guest-panel');a.forEach(k=>mark(k,'guest-link'));break;
               }
             }
-            if(page==='profile'){
-              for(const e of areas){
-                const kids=children(e);
-                if(kids.length===6&&fund.every(t=>kids.some(k=>label(k)===t))){map.set(e,'fund-grid');kids.forEach(k=>map.set(k,'fund-item'));}
-              }
-              for(const group of ['资金管理','消息中心','高级功能','账户与服务']){
-                select((t,e)=>t.startsWith(group)&&t.length>group.length+6&&t.length<220&&settings.concat(fund).filter(x=>t.includes(x)).length>=2,'settings-group');
-              }
-              const groups=Array.from(map.entries()).filter(([,k])=>k==='settings-group').map(([e])=>e);
-              for(const group of groups){
-                const rows=Array.from(group.querySelectorAll('a,button,[role="button"],div,li')).filter(e=>{if(!visible(e)||protectedArea(e)||!settings.includes(label(e))||map.has(e))return false;const r=e.getBoundingClientRect();return r.width>=group.getBoundingClientRect().width*.70&&r.height>=28&&r.height<=100;});
-                for(const row of rows){if(!rows.some(k=>k!==row&&k.contains(row)))map.set(row,'settings-row');}
-              }
-            }
-            for(const e of nodes){
-              if(!light||map.has(e)||!visible(e))continue;
+          }
+          if(root){
+            mark(root,'page-root');
+            // The reports show a full-width padded content wrapper within role=main.
+            const main=root.closest('[role="main"]');
+            if(main){let e=root.parentElement;for(let depth=0;e&&e!==main&&depth<5;depth++,e=e.parentElement){
               const c=getComputedStyle(e),r=e.getBoundingClientRect();
-              if(!white(c)||c.backgroundImage!=='none'||r.width<120||r.height<38||r.height>innerHeight*1.5)continue;
-              if(e.matches('[role="dialog"],[aria-modal="true"]')){mark(map,e,'dialog');continue;}
-              if(protectedArea(e))continue;
-              if(e.closest('[data-niu76="quick-grid"]') && !previous.has(e))continue;
-              const rounded=parseFloat(c.borderTopLeftRadius)>=8;
-              if(!rounded && !e.matches('header,nav,footer'))continue;
-              if(r.width>=innerWidth*.97&&r.height>=innerHeight*.75)continue;
-              const t=label(e);
-              if(t.length>1500)continue;
-              if(e.matches('header')&&r.height<130){mark(map,e,'top');continue;}
-              if(rounded&&r.width>innerWidth*.65&&t.includes('二次登录')&&(t.includes('登录电脑')||t.includes('电脑离线')||t.includes('电脑在线'))&&t.length<500){mark(map,e,'account');continue;}
-              if(rounded&&r.width>innerWidth*.65&&t.includes('系统消息')&&t.includes('查看全部消息')&&t.length<800){mark(map,e,'notice');continue;}
-              if(rounded&&r.width>innerWidth*.45&&r.height>65)mark(map,e,'panel');
-            }
+              if(r.width>=innerWidth*.94&&parseFloat(c.paddingBottom)>=55){mark(e,'page-shell');break;}
+            }}
           }
-          // Reserve scroll-to-view space for a detected fixed bottom bar without moving original controls.
-          const navEntry=Array.from(map.entries()).find(([,kind])=>kind==='bottom');
-          let fixedNav=false;
-          if(navEntry){
-            let nav=navEntry[0];
-            for(let i=0;nav&&i<5;i++,nav=nav.parentElement){
-              if(getComputedStyle(nav).position==='fixed'){fixedNav=true;break;}
-            }
+          if(nav){
+            for(const e of document.querySelectorAll('nav[role="navigation"]'))if(visible(e)&&kids(e).length===3&&getComputedStyle(e).position!=='fixed')mark(e,'top');
           }
-          document.documentElement.toggleAttribute('data-niu76-fixed-nav',fixedNav);
-          if(fixedNav){
-            const grid=Array.from(map.entries()).find(([,kind])=>kind==='quick-grid');
-            let node=grid?grid[0].parentElement:null;
-            for(let i=0;node&&i<10;i++,node=node.parentElement){
-              if(node===body||node===document.documentElement)break;
-              const css=getComputedStyle(node);
-              if(/auto|scroll/.test(css.overflowY)&&node.scrollHeight>node.clientHeight+20&&!map.has(node)){mark(map,node,'scroll-area');break;}
-            }
-          }
-          // V8.0 changes visual decoration only. Existing website layout, DOM, links,
-          // values, event listeners, forms, dialogs and transaction flow stay intact.
-          const tones=new Map(), samples=new Map();
-          const surfaces=new Set(['panel','page-header','account','qq-card','notice','shop-section','shop-product','settings-group','like-header','empty-like']);
-          const inset=new Set(['qq-details','computer-row']);
-          const tiles=new Set(['quick-item','fund-item']);
-          const rows=new Set(['settings-row','qq-detail-row','notice-row','bottom-item']);
-          const darkText=e=>{const a=rgb(getComputedStyle(e).color);return !!a&&Math.max(...a)<155;};
-          const safeLight=e=>{
-            const c=getComputedStyle(e),a=rgb(c.backgroundColor);
-            if(c.backgroundImage!=='none')return false;
-            if(a&&Math.min(...a)<205)return false;
-            if(!darkText(e))return false;
-            // Avoid painting light over light-colored text on transparent/colored parent surfaces.
-            const leaves=Array.from(e.querySelectorAll('span,p,small,strong,b,label,h1,h2,h3,h4')).filter(k=>k.children.length===0&&k.textContent.trim()&&visible(k)).slice(0,30);
-            return !leaves.some(k=>{const fg=rgb(getComputedStyle(k).color);if(!fg||Math.min(...fg)<218)return false;let p=k;while(p&&p!==e){const c=getComputedStyle(p),a=rgb(c.backgroundColor);if(c.backgroundImage!=='none'||(a&&Math.min(...a)<190))return false;p=p.parentElement;}return true;});
-          };
-          const tagTone=(e,t)=>{
-            if(!e||protectedArea(e)||!visible(e)||tones.has(e))return;
-            const c=getComputedStyle(e);
-            if(!samples.has(t))samples.set(t,{e,before:[c.backgroundColor,c.borderTopLeftRadius,c.boxShadow]});
-            tones.set(e,t);
-          };
-          for(const [e,k] of map){
-            if(protectedArea(e))continue;
-            if(k==='quick-icon'){tagTone(e,'icon');continue;}
-            if(k==='shop-purchase'||k==='like-add'){tagTone(e,'control');continue;}
-            if(rows.has(k)){tagTone(e,'row');continue;}
-            if(!light)continue;
-            if(k==='bottom'||k==='top'){if(safeLight(e))tagTone(e,'nav');continue;}
-            if(surfaces.has(k)||inset.has(k)||tiles.has(k)){
-              if(safeLight(e))tagTone(e,surfaces.has(k)?'surface':inset.has(k)?'inset':'tile');
-              else if(getComputedStyle(e).backgroundImage!=='none'||rgb(getComputedStyle(e).backgroundColor))tagTone(e,'accent');
-            }
-          }
-          // Generic visual fallback for the real site's visible card and button components.
-          // No fixed account count, no dependence on exact class names, no synthetic clicks.
-          if(light){
-            const candidates=Array.from(body.querySelectorAll('button,a,[role="button"],div,section,article,header,nav,footer,li'));
-            for(const e of candidates){
-              if(tones.has(e)||protectedArea(e)||!visible(e))continue;
-              if(e.querySelector('input,select,textarea,[contenteditable="true"]'))continue;
-              const c=getComputedStyle(e),r=e.getBoundingClientRect();
-              const rad=parseFloat(c.borderTopLeftRadius)||0;
-              if(r.width<22||r.height<22||c.position==='fixed'&&r.height>160)continue;
-              const bg=rgb(c.backgroundColor),solid=!!bg,gradient=c.backgroundImage!=='none'&&c.backgroundImage.includes('gradient(');
-              const control=e.matches('button,[role="button"],a')||c.cursor==='pointer';
-              if(control&&r.height<=72&&r.width>=30&&(solid||gradient)&&rad>=4){tagTone(e,'control');continue;}
-              if(r.width>=innerWidth*.55&&r.height>=54&&r.height<=Math.max(500,innerHeight*.9)&&rad>=7&&!control){
-                if((solid||e.matches('section,article'))&&safeLight(e))tagTone(e,'surface');
-                else if(gradient&&r.height<300)tagTone(e,'accent');
-              }
-            }
-          }
-          for(const e of previousTone.keys())if(!tones.has(e))e.removeAttribute('data-niu80-tone');
-          for(const [e,t] of tones)if(e.getAttribute('data-niu80-tone')!==t)e.setAttribute('data-niu80-tone',t);
-          previousTone=tones;
-          window.__niuLayoutStats77.polishCounts={};
-          for(const t of tones.values())window.__niuLayoutStats77.polishCounts[t]=(window.__niuLayoutStats77.polishCounts[t]||0)+1;
-          window.__niuLayoutStats77.polishSamples=samples;
-          for(const e of previous.keys()) if(!map.has(e))e.removeAttribute('data-niu76');
-          for(const [e,k] of map) if(e.getAttribute('data-niu76')!==k)e.setAttribute('data-niu76',k);
+          for(const e of previous.keys())if(!map.has(e))e.removeAttribute('data-niu76');
+          for(const [e,k] of map)if(e.getAttribute('data-niu76')!==k)e.setAttribute('data-niu76',k);
           previous=map;
-          const stats=window.__niuLayoutStats77;
-          stats.state='scanned';stats.scans++;stats.light=!!light;
-          stats.knownQuickLabels=quick.filter(x=>normalize(body.innerText).includes(x)).length;
-          stats.counts={};
+          stats.page=page;stats.state='scanned';stats.scans++;stats.light=light;stats.counts={};
           for(const k of map.values())stats.counts[k]=(stats.counts[k]||0)+1;
+          stats.knownQuickLabels=stats.counts['quick-item']||0;
+          stats.qqCoverage={cards:qqCount,listItems:qqExpected,details:stats.counts['qq-details']||0};
         } finally {style.disabled=false;}
       }
-      function schedule(){if(timer)return;timer=setTimeout(()=>{timer=0;try{scan();}catch(e){window.__niuLayoutStats77.state='scan_error';console.warn('NIU layout',e);}},120);}
-      new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','hidden','aria-selected']});
-      addEventListener('pageshow',schedule);addEventListener('resize',schedule);
-      try{scan();}catch(e){window.__niuLayoutStats77.state='scan_error';console.warn('NIU layout',e);}
+      function run(){try{scan();}catch(_){stats.state='scan_error';}}
+      function schedule(){if(timer)return;timer=setTimeout(()=>{timer=0;run();},180);}
+      new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','hidden','aria-selected','aria-current','data-theme']});
+      addEventListener('pageshow',schedule);addEventListener('resize',schedule);run();
     })();
     """#
 
@@ -923,14 +786,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       const remote=document.getElementById('niu-remote-style');
       let rules=0;try{rules=style&&style.sheet?style.sheet.cssRules.length:0;}catch(_){}
       const computed=grid?getComputedStyle(grid):null;
-      const layoutKinds=['quick-grid','qq-card','qq-details','qq-actions','fund-grid','fund-item','settings-group','settings-row','shop-grid','shop-product','shop-filter','like-header','empty-like','bottom'];
+      const layoutKinds=['page-shell','quick-grid','qq-list','qq-card','qq-details','qq-actions','fund-grid','fund-item','settings-group','settings-row','shop-grid','shop-product','shop-filter','like-header','empty-like','bottom'];
       const actual={};
       for(const kind of layoutKinds){const els=Array.from(document.querySelectorAll('[data-niu76="'+kind+'"]'));if(!els.length)continue;const e=els[0],c=getComputedStyle(e),r=e.getBoundingClientRect();actual[kind]={n:els.length,display:c.display,columns:c.gridTemplateColumns,flex:c.flexDirection,w:Math.round(r.width),h:Math.round(r.height),bg:c.backgroundColor,radius:c.borderTopLeftRadius};}
       const polishActual={};
       for(const [kind,sample] of (stats.polishSamples||new Map())){if(!sample.e.isConnected)continue;const c=getComputedStyle(sample.e);const after=[c.backgroundColor,c.borderTopLeftRadius,c.boxShadow];polishActual[kind]={changed:after.some((v,i)=>v!==sample.before[i]),before:sample.before,after};}
       return [
         'layout_origin=trusted',
-        'ui_mode=original_web_visual_only',
+        'ui_mode=original_web_structure_82',
         'polish_matches='+JSON.stringify(stats.polishCounts||{}),
         'polish_actual='+JSON.stringify(polishActual),
         'layout_script='+String(!!window.__niuLayout76),
