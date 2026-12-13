@@ -116,7 +116,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
             UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
-            UIAction(title: "启用白色玻璃界面并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
+            UIAction(title: "启用 V7.6 重构界面并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
             UIAction(title: remoteStyleEnabled ? "关闭远程网页样式" : "启用远程网页样式", image: UIImage(systemName: "paintbrush")) { [weak self] _ in self?.toggleRemoteWebStyle() },
             UIAction(title: "白屏诊断报告", image: UIImage(systemName: "stethoscope")) { [weak self] _ in self?.showWebDiagnostics() },
             UIAction(title: "检查更新", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.checkUpdate(manual: true) },
@@ -441,56 +441,109 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private static let glassScript = #"""
     (() => {
-      if (location.origin !== 'https://zan.78dgw.cn' || window.__niuWhiteStudio75) return;
-      window.__niuWhiteStudio75 = true;
+      if (location.origin !== 'https://zan.78dgw.cn' || window.__niuLayout76) return;
+      window.__niuLayout76 = true;
       const style = document.createElement('style');
-      style.id = 'niu-white-studio-75';
-      style.textContent = `
-        html[data-niu-studio-light="1"], html[data-niu-studio-light="1"] body { background: #f7f8f8 !important; }
-        [data-niu-studio="light-card"] {
-          background-color: rgba(255,255,255,.96) !important;
-          border-color: rgba(25,45,43,.09) !important;
-          box-shadow: 0 4px 15px rgba(20,42,39,.055), inset 0 1px 0 rgba(255,255,255,.75) !important;
-          border-radius: 18px !important;
-        }
-        [data-niu-studio="light-nav"] {
-          background-color: rgba(255,255,255,.92) !important;
-          -webkit-backdrop-filter: blur(16px) saturate(125%);
-          backdrop-filter: blur(16px) saturate(125%);
-          border-color: rgba(25,45,43,.08) !important;
-          box-shadow: 0 3px 14px rgba(20,42,39,.06) !important;
-        }
-        [data-niu-studio="dark-card"] { border-color: rgba(255,255,255,.12) !important; border-radius: 18px !important; }
-        @media(prefers-reduced-transparency:reduce) { [data-niu-studio="light-nav"] { background-color:#fff !important; -webkit-backdrop-filter:none; backdrop-filter:none; } }
-      `;
+      style.id = 'niu-layout-76';
+      style.textContent = [
+        'html[data-niu-light76] body {background:#f5f6f7 !important;}',
+        '[data-niu76="panel"] {background-color:#fff !important;border-color:rgba(26,40,36,.08) !important;border-radius:22px !important;box-shadow:0 3px 16px rgba(20,42,39,.045) !important;}',
+        '[data-niu76="top"] {background-color:rgba(255,255,255,.94) !important;border-color:rgba(26,40,36,.08) !important;}',
+        '[data-niu76="quick-grid"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;grid-auto-rows:auto !important;gap:8px !important;align-items:stretch !important;}',
+        '[data-niu76="quick-item"] {display:flex !important;flex-direction:row !important;align-items:center !important;justify-content:flex-start !important;gap:8px !important;text-align:left !important;min-width:0 !important;width:auto !important;max-width:none !important;min-height:52px !important;height:auto !important;padding:8px 10px !important;box-sizing:border-box !important;border:1px solid #edf0ef !important;border-radius:15px !important;background:#f7f9f8 !important;box-shadow:none !important;font-size:13px !important;line-height:1.3 !important;}',
+        '[data-niu76="quick-item"] > * {margin:0 !important;min-width:0;}',
+        '[data-niu76="quick-icon"] {flex:0 0 32px !important;width:32px !important;height:32px !important;min-width:32px !important;min-height:0 !important;border-radius:10px !important;display:flex !important;align-items:center !important;justify-content:center !important;}',
+        '[data-niu76="quick-icon"] svg {width:19px !important;height:19px !important;}',
+        '[data-niu76="quick-text"] {white-space:normal !important;overflow-wrap:anywhere !important;text-align:left !important;flex:1 1 auto !important;}',
+        '[data-niu76="bottom"] {background:rgba(255,255,255,.96) !important;border:1px solid rgba(24,48,43,.09) !important;border-radius:30px !important;box-shadow:0 5px 22px rgba(20,42,39,.09) !important;-webkit-backdrop-filter:blur(18px) saturate(130%);backdrop-filter:blur(18px) saturate(130%);box-sizing:border-box !important;}',
+        '[data-niu76="bottom-item"] {border-radius:22px !important;}',
+        '[data-niu76="account"] {background-color:#fff !important;border-radius:24px !important;border-color:#e8eeeb !important;box-shadow:0 5px 20px rgba(20,42,39,.06) !important;}',
+        '[data-niu76="account-actions"] {display:grid !important;grid-template-columns:1fr 1fr !important;gap:8px !important;}',
+        '[data-niu76="account-actions"] > * {width:auto !important;min-width:0 !important;border-radius:14px !important;}',
+        '[data-niu76="notice"] {border-radius:22px !important;background-color:#fff !important;border-color:#e8eeeb !important;box-shadow:0 3px 14px rgba(20,42,39,.045) !important;}',
+        '[data-niu76="notice-row"] {border-radius:12px !important;padding-top:10px !important;padding-bottom:10px !important;}',
+        '[data-niu76="dialog"] {border-radius:24px !important;border-color:#e4e9e6 !important;}',
+        '@media(max-width:340px){[data-niu76="quick-item"]{padding:7px 6px !important;gap:5px !important;font-size:12px !important;}}',
+        '@media(prefers-reduced-transparency:reduce){[data-niu76="bottom"]{background:#fff !important;-webkit-backdrop-filter:none;backdrop-filter:none;}}'
+      ].join('\n');
       (document.head || document.documentElement).appendChild(style);
-      const rgb = value => { const m = value.match(/^rgba?\(([^)]+)\)$/); if (!m) return null; const p=m[1].split(',').map(Number); return p.length>=3 && p.every(Number.isFinite) && (p[3]===undefined||p[3]>.8) ? p.slice(0,3) : null; };
-      let pending = false;
-      function scan() {
-        const body = document.body; if (!body) return;
-        const bg = rgb(getComputedStyle(body).backgroundColor) || rgb(getComputedStyle(document.documentElement).backgroundColor);
-        const light = bg && Math.min(...bg)>220;
-        if(light) document.documentElement.setAttribute('data-niu-studio-light','1');
-        else document.documentElement.removeAttribute('data-niu-studio-light');
-        // Only style neutral, already rounded surfaces; keep status colors, controls, text and layout intact.
-        const candidates = document.querySelectorAll('article,section,div,header,footer,nav,[role="dialog"],[role="tablist"]');
-        for (const el of Array.from(candidates).slice(0,1800)) {
-          if (el.matches('input,button,a,select,textarea') || el.closest('button,a,[role="button"]')) continue;
-          const r=el.getBoundingClientRect(), c=getComputedStyle(el);
-          if(r.width<100 || r.height<40 || c.backgroundImage!=='none' || (r.width>=innerWidth*.97 && r.height>=innerHeight*.70)) continue;
-          const p=rgb(c.backgroundColor);
-          if(!p || Math.max(...p)-Math.min(...p)>20) continue;
-          const nav=el.matches('header,footer,nav,[role="tablist"]') || ((c.position==='fixed'||c.position==='sticky') && r.width>innerWidth*.75 && r.height<125);
-          const rounded=parseFloat(c.borderTopLeftRadius)>=8;
-          if(!nav && !rounded) continue;
-          const mode=Math.min(...p)>=226 ? (nav?'light-nav':'light-card') : (Math.max(...p)<=65 && rounded ? 'dark-card' : '');
-          if(mode && el.getAttribute('data-niu-studio')!==mode) el.setAttribute('data-niu-studio',mode);
-        }
+      const quick = ['添加QQ','购买商品','佣金记录','提现管理','系统消息','卡密兑换','卡密生成','幸运抽奖','VIP等级','推广链接','帮助中心','抖音火花'];
+      const tabs = ['首页','QQ','秒赞','商城','我的'];
+      const normalize = x => (x || '').replace(/\s+/g,'').trim();
+      const label = e => normalize(e.innerText || e.textContent);
+      const visible = e => {const r=e.getBoundingClientRect();return r.width>12&&r.height>10&&getComputedStyle(e).visibility!=='hidden';};
+      const protectedArea = e => !!e.closest('form,[role="dialog"],[aria-modal="true"],[contenteditable="true"]');
+      const mark = (map,e,kind) => { if(e && !map.has(e)) map.set(e,kind); };
+      const rgb = value => { const m=value.match(/^rgba?\(([^)]+)\)$/);if(!m)return null;const a=m[1].split(',').map(Number);return a.length>=3&&a.every(Number.isFinite)&&(a[3]===undefined||a[3]>.8)?a.slice(0,3):null; };
+      const white = c => {const a=rgb(c.backgroundColor);return a&&Math.min(...a)>=222&&Math.max(...a)-Math.min(...a)<24;};
+      const children = e => Array.from(e.children).filter(x=>visible(x));
+      let previous = new Map(), timer = 0;
+      function scan(){
+        if(!document.body)return;
+        // Temporarily remove our own styling to classify the actual website theme and layout.
+        style.disabled=true;
+        try {
+          const map=new Map(), body=document.body, bg=rgb(getComputedStyle(body).backgroundColor)||rgb(getComputedStyle(document.documentElement).backgroundColor);
+          const fg=rgb(getComputedStyle(body).color);
+          const light = bg ? Math.min(...bg)>190 : !!fg && Math.max(...fg)<140;
+          document.documentElement.toggleAttribute('data-niu-light76',light);
+          if(light) {
+            const nodes=Array.from(body.querySelectorAll('div,section,article,nav,header,footer,[role="tablist"],[role="dialog"]')).slice(0,2200);
+            // Match direct children, not replacement HTML: framework state and existing listeners remain attached.
+            for(const e of nodes) {
+              if(!visible(e)||protectedArea(e))continue;
+              const kids=children(e);
+              if(kids.length>=6&&kids.length<=16){
+                const labels=kids.map(label), hits=labels.filter(x=>quick.includes(x));
+                if(hits.length>=6 && new Set(hits).size===hits.length && hits.length===kids.length) {
+                  mark(map,e,'quick-grid');
+                  for(const k of kids) {
+                    mark(map,k,'quick-item');
+                    const parts=children(k);
+                    if(parts.length===2) {
+                      const txt=parts.find(x=>label(x)===label(k));
+                      const icon=parts.find(x=>x!==txt && !!x.querySelector('svg,img,i'));
+                      if(txt&&icon){mark(map,txt,'quick-text');mark(map,icon,'quick-icon');}
+                    }
+                  }
+                }
+              }
+              if(kids.length===5&&tabs.every(t=>kids.some(k=>label(k)===t))) {
+                const c=getComputedStyle(e),r=e.getBoundingClientRect();
+                const host=e.closest('nav,footer,[role="tablist"]');
+                if(host||c.position==='fixed'||c.position==='sticky'||r.bottom>=innerHeight-100){
+                  mark(map,e,'bottom');kids.forEach(k=>mark(map,k,'bottom-item'));
+                }
+              }
+              if(kids.length===2&&kids.some(k=>label(k)==='登录')&&kids.some(k=>label(k)==='二次登录'))mark(map,e,'account-actions');
+            }
+            for(const e of nodes){
+              if(map.has(e)||!visible(e))continue;
+              const c=getComputedStyle(e),r=e.getBoundingClientRect();
+              if(!white(c)||c.backgroundImage!=='none'||r.width<120||r.height<38||r.height>innerHeight*1.5)continue;
+              if(e.matches('[role="dialog"],[aria-modal="true"]')){mark(map,e,'dialog');continue;}
+              if(protectedArea(e))continue;
+              if(e.closest('[data-niu76="quick-grid"]') && !previous.has(e))continue;
+              const rounded=parseFloat(c.borderTopLeftRadius)>=8;
+              if(!rounded && !e.matches('header,nav,footer'))continue;
+              if(r.width>=innerWidth*.97&&r.height>=innerHeight*.75)continue;
+              const t=label(e);
+              if(t.length>1500)continue;
+              if(e.matches('header')&&r.height<130){mark(map,e,'top');continue;}
+              if(rounded&&r.width>innerWidth*.65&&t.includes('二次登录')&&(t.includes('登录电脑')||t.includes('电脑离线')||t.includes('电脑在线'))&&t.length<500){mark(map,e,'account');continue;}
+              if(rounded&&r.width>innerWidth*.65&&t.includes('系统消息')&&t.includes('查看全部消息')&&t.length<800){mark(map,e,'notice');continue;}
+              if(rounded&&r.width>innerWidth*.45&&r.height>65)mark(map,e,'panel');
+            }
+          }
+          for(const e of previous.keys()) if(!map.has(e))e.removeAttribute('data-niu76');
+          for(const [e,k] of map) if(e.getAttribute('data-niu76')!==k)e.setAttribute('data-niu76',k);
+          previous=map;
+        } finally {style.disabled=false;}
       }
-      function schedule(){ if(pending)return; pending=true; requestAnimationFrame(()=>{pending=false;scan();}); }
-      new MutationObserver(records=>{ for(const r of records){ if(r.type==='attributes' && r.target instanceof Element){r.target.removeAttribute('data-niu-studio');} } schedule(); }).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style']});
-      addEventListener('pageshow',schedule); addEventListener('resize',schedule);
-      scan();
+      function schedule(){if(timer)return;timer=setTimeout(()=>{timer=0;try{scan();}catch(e){console.warn('NIU layout',e);}},120);}
+      new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','hidden','aria-selected']});
+      addEventListener('pageshow',schedule);addEventListener('resize',schedule);
+      try{scan();}catch(e){console.warn('NIU layout',e);}
     })();
     """#
 
