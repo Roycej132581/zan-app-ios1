@@ -16,7 +16,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private let diagnosticsKey = "niu.web.diagnostics.v73"
     private let migrationKey = "niu.web.migration.v73"
     // Disable remote CSS by default in this comparison build. Native remote configuration is unaffected.
-    private var remoteStyleEnabled = UserDefaults.standard.bool(forKey: "niu.web.remoteStyleEnabled.v77")
+    private var remoteStyleEnabled = UserDefaults.standard.bool(forKey: "niu.web.remoteStyleEnabled.v80")
     // A bounded recovery attempt only for a safe GET of the business homepage.
     private var compatibilityMode = UserDefaults.standard.bool(forKey: "niu.web.compatibilityMode.v71")
     private var attemptedHomeRecovery = false
@@ -116,7 +116,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
             UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
-            UIAction(title: "启用 V7.8 重构界面并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
+            UIAction(title: "启用 V8.0 原网页美化并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
             UIAction(title: remoteStyleEnabled ? "关闭远程网页样式" : "启用远程网页样式", image: UIImage(systemName: "paintbrush")) { [weak self] _ in self?.toggleRemoteWebStyle() },
             UIAction(title: "网页布局诊断报告", image: UIImage(systemName: "stethoscope")) { [weak self] _ in self?.showWebDiagnostics() },
             UIAction(title: "检查更新", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.checkUpdate(manual: true) },
@@ -197,7 +197,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private func toggleRemoteWebStyle() {
         remoteStyleEnabled.toggle()
-        UserDefaults.standard.set(remoteStyleEnabled, forKey: "niu.web.remoteStyleEnabled.v77")
+        UserDefaults.standard.set(remoteStyleEnabled, forKey: "niu.web.remoteStyleEnabled.v80")
         if !remoteStyleEnabled {
             remoteCSS = nil
             UserDefaults.standard.removeObject(forKey: "niu.remoteCSS.v5")
@@ -457,74 +457,22 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       const style = document.createElement('style');
       style.id = 'niu-layout-76';
       style.textContent = [
-        'html[data-niu-light76] body {background:#f5f6f7 !important;}',
-        '[data-niu76="panel"] {background-color:#fff !important;border-color:rgba(26,40,36,.08) !important;border-radius:22px !important;box-shadow:0 3px 16px rgba(20,42,39,.045) !important;}',
-        '[data-niu76="top"] {background-color:rgba(255,255,255,.94) !important;border-color:rgba(26,40,36,.08) !important;}',
-        '[data-niu76="quick-grid"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;grid-auto-rows:auto !important;gap:6px !important;align-items:stretch !important;}',
-        '[data-niu76="quick-item"] {display:flex !important;flex-direction:row !important;align-items:center !important;justify-content:flex-start !important;gap:8px !important;text-align:left !important;min-width:0 !important;width:auto !important;max-width:none !important;min-height:46px !important;height:auto !important;padding:6px 9px !important;box-sizing:border-box !important;border:1px solid #e9eeec !important;border-radius:14px !important;background:#fff !important;box-shadow:none !important;font-size:13px !important;line-height:1.3 !important;}',
-        'html:not([data-niu-light76]) [data-niu76="quick-item"] {background:transparent !important;border-color:rgba(255,255,255,.15) !important;}',
-        'html:not([data-niu-light76]) [data-niu76="bottom"] {background:rgba(30,30,32,.96) !important;border-color:rgba(255,255,255,.15) !important;}',
-        '[data-niu76="quick-item"] > * {margin:0 !important;min-width:0;}',
-        '[data-niu76="quick-icon"] {flex:0 0 28px !important;width:28px !important;height:28px !important;min-width:28px !important;min-height:0 !important;border-radius:10px !important;display:flex !important;align-items:center !important;justify-content:center !important;}',
-        '[data-niu76="quick-icon"] svg {width:19px !important;height:19px !important;}',
-        '[data-niu76="quick-text"] {white-space:normal !important;overflow-wrap:anywhere !important;text-align:left !important;flex:1 1 auto !important;}',
-        '[data-niu76="bottom"] {background:rgba(255,255,255,.96) !important;border:1px solid rgba(24,48,43,.09) !important;border-radius:30px !important;box-shadow:0 5px 22px rgba(20,42,39,.09) !important;-webkit-backdrop-filter:blur(18px) saturate(130%);backdrop-filter:blur(18px) saturate(130%);box-sizing:border-box !important;}',
-        '[data-niu76="bottom-item"] {border-radius:22px !important;}',
-        '[data-niu76="scroll-area"] {scroll-padding-bottom:90px !important;}',
-        'html[data-niu76-fixed-nav] {scroll-padding-bottom:90px !important;}',
-        '[data-niu76="account"] {background-color:#fff !important;border-radius:24px !important;border-color:#e8eeeb !important;box-shadow:0 5px 20px rgba(20,42,39,.06) !important;}',
-        '[data-niu76="account-actions"] {display:grid !important;grid-template-columns:1fr 1fr !important;gap:8px !important;}',
-        '[data-niu76="account-actions"] > * {width:auto !important;min-width:0 !important;border-radius:14px !important;}',
-        '[data-niu76="notice"] {border-radius:22px !important;background-color:#fff !important;border-color:#e8eeeb !important;box-shadow:0 3px 14px rgba(20,42,39,.045) !important;}',
-        '[data-niu76="notice-row"] {border-radius:12px !important;padding-top:10px !important;padding-bottom:10px !important;}',
-        'html[data-niu-light76] [data-niu76="page-header"],html[data-niu-light76] [data-niu76="settings-group"],html[data-niu-light76] [data-niu76="shop-section"] {background-color:#fff !important;background-image:none !important;border:1px solid #edf0ee !important;border-radius:22px !important;box-shadow:0 3px 14px rgba(20,42,39,.04) !important;}',
-        'html[data-niu-light76] [data-niu76="qq-card"] {background-color:#fff !important;border:1px solid #e5ece8 !important;border-radius:22px !important;box-shadow:0 4px 18px rgba(20,42,39,.05) !important;}',
-        '[data-niu76="qq-details"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:0 !important;border-radius:14px !important;}',
-        'html[data-niu-light76] [data-niu76="qq-details"],html[data-niu-light76] [data-niu76="computer-row"] {background-color:#f7f8f8 !important;border-color:#e8edeb !important;}',
-        '[data-niu76="qq-details"] > * {min-width:0 !important;box-sizing:border-box !important;}',
-        'html[data-niu-light76] [data-niu76="qq-card"] {background-color:#fff !important;background-image:none !important;border:1px solid #e5ece8 !important;border-radius:20px !important;margin-block:10px !important;}',
-        '[data-niu76="qq-card"] {box-sizing:border-box !important;min-width:0 !important;max-width:100% !important;width:100% !important;min-height:0 !important;height:auto !important;align-self:stretch !important;flex-shrink:0 !important;}',
-        '[data-niu76="qq-list"] {display:flex !important;flex-direction:column !important;align-items:stretch !important;gap:0 !important;min-width:0 !important;}',
-        '[data-niu76="qq-card"] [data-niu76="computer-row"] > * {min-width:0 !important;overflow-wrap:anywhere;}',
-        '[data-niu76="qq-card"] [data-niu76="qq-details"] {display:grid !important;grid-template-columns:minmax(0,1fr) !important;gap:0 !important;margin-block:8px !important;padding:2px 10px !important;}',
-        '[data-niu76="qq-detail-row"] {display:flex !important;flex-direction:row !important;align-items:center !important;justify-content:space-between !important;gap:10px !important;min-height:36px !important;height:auto !important;padding:6px 0 !important;border:0 !important;box-sizing:border-box !important;min-width:0 !important;}',
-        'html[data-niu-light76] [data-niu76="qq-detail-row"] {background-color:transparent !important;border-bottom:1px solid #e9eeec !important;}',
-        '[data-niu76="qq-detail-row"]:last-child {border-bottom:0 !important;}',
-        '[data-niu76="qq-detail-row"] > * {min-width:0 !important;max-width:68%;margin-block:0 !important;overflow-wrap:anywhere;}',
-        '[data-niu76="qq-card"] [data-niu76="qq-actions"] {gap:8px !important;margin-top:8px !important;}',
-        '[data-niu76="qq-card"] [data-niu76="qq-actions"] > * {min-height:44px !important;box-shadow:none !important;}',
-        '[data-niu76="qq-card"] [data-niu76="computer-row"] {border-radius:12px !important;min-height:40px !important;margin-block:6px !important;}',
-        '[data-niu76="qq-actions"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px !important;}',
-        '[data-niu76="qq-actions"] > *,[data-niu76="header-actions"] > * {width:auto !important;min-width:0 !important;min-height:44px !important;border-radius:14px !important;}',
-        '[data-niu76="header-actions"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px !important;}',
-        'html[data-niu-light76] [data-niu76="shop-product"] {background-color:#fff !important;background-image:none !important;border:1px solid #e7ece9 !important;border-radius:17px !important;box-shadow:0 2px 7px rgba(20,42,39,.035) !important;}',
-        '[data-niu76="shop-product"] {box-sizing:border-box !important;min-height:64px !important;padding:10px 12px !important;}',
-        '[data-niu76="shop-grid"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:10px !important;align-items:stretch !important;}',
-        '[data-niu76="shop-grid"] > [data-niu76="shop-product"] {display:flex !important;flex-direction:column !important;align-items:stretch !important;justify-content:space-between !important;gap:8px !important;min-width:0 !important;width:auto !important;max-width:none !important;min-height:128px !important;height:auto !important;margin:0 !important;}',
-        '[data-niu76="shop-grid"] > [data-niu76="shop-product"] > * {min-width:0 !important;max-width:100% !important;overflow-wrap:anywhere;}',
-        '[data-niu76="shop-purchase"] {width:100% !important;min-height:44px !important;border-radius:12px !important;box-sizing:border-box !important;}',
-        '@media(max-width:360px){[data-niu76="shop-grid"]{grid-template-columns:minmax(0,1fr) !important;}}',
-        '[data-niu76="shop-product"] button {border-radius:14px !important;min-height:44px !important;}',
-        '[data-niu76="shop-filter"] {display:flex !important;flex-wrap:wrap !important;gap:6px !important;}',
-        '[data-niu76="shop-filter"] > * {min-width:0 !important;max-width:100% !important;border-radius:12px !important;}',
-        '[data-niu76="fund-grid"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px !important;}',
-        '[data-niu76="fund-item"] {display:flex !important;align-items:center !important;justify-content:flex-start !important;gap:8px !important;min-width:0 !important;min-height:44px !important;width:auto !important;border-radius:13px !important;padding:7px 10px !important;box-sizing:border-box !important;}',
-        'html[data-niu-light76] [data-niu76="fund-item"] {background-color:#f6f8f7 !important;}',
-        '[data-niu76="settings-row"] {min-height:46px !important;border-radius:12px !important;}',
-        '[data-niu76="fund-grid"] > [data-niu76="fund-item"] {display:flex !important;flex-direction:row !important;align-items:center !important;justify-content:flex-start !important;gap:8px !important;min-height:52px !important;height:auto !important;text-align:left !important;margin:0 !important;}',
-        '[data-niu76="fund-item"] > * {min-width:0 !important;margin:0 !important;max-width:100% !important;}',
-        'html[data-niu-light76] [data-niu76="settings-group"] {margin-block:12px !important;border-radius:20px !important;box-shadow:none !important;}',
-        'html[data-niu-light76] [data-niu76="settings-row"] {background-color:#fff !important;border-radius:0 !important;border-bottom:1px solid #edf0ee !important;}',
-        '[data-niu76="like-header"] {display:flex !important;flex-wrap:wrap !important;align-items:center !important;justify-content:space-between !important;gap:10px !important;padding:14px !important;box-sizing:border-box !important;}',
-        'html[data-niu-light76] [data-niu76="like-header"] {background:#fff !important;border:1px solid #e7ece9 !important;border-radius:20px !important;}',
-        '[data-niu76="like-add"] {min-height:44px !important;border-radius:12px !important;}',
-        '[data-niu76="empty-like"] {flex-direction:column !important;gap:12px !important;min-height:210px !important;margin-block:14px !important;padding:20px !important;box-sizing:border-box !important;}',
-        '[data-niu76="empty-like"] {min-height:150px !important;display:flex !important;align-items:center !important;justify-content:center !important;text-align:center !important;border-radius:22px !important;}',
-        'html[data-niu-light76] [data-niu76="empty-like"] {background-color:#fff !important;border:1px solid #edf0ee !important;}',
-        '[data-niu76="dialog"] {border-radius:24px !important;border-color:#e4e9e6 !important;}',
-        '@media(max-width:340px){[data-niu76="quick-item"]{padding:7px 6px !important;gap:5px !important;font-size:12px !important;}}',
-        '@media(prefers-reduced-transparency:reduce){[data-niu76="bottom"]{background:#fff !important;-webkit-backdrop-filter:none;backdrop-filter:none;}}'
-      ].join('\n');
+        "html[data-niu-light76] body {background-color:#f2f4f7 !important; -webkit-font-smoothing:antialiased;}",
+        "html[data-niu-light76] [data-niu80-tone=\"surface\"] {background-color:#ffffff !important;border-radius:20px !important;box-shadow:0 0 0 1px rgba(31,50,67,.075),0 5px 18px rgba(31,50,67,.055) !important;}",
+        "html[data-niu-light76] [data-niu80-tone=\"inset\"] {background-color:#f3f5f7 !important;border-radius:14px !important;box-shadow:inset 0 0 0 1px rgba(31,50,67,.055) !important;}",
+        "html[data-niu-light76] [data-niu80-tone=\"tile\"] {background-color:#fff !important;border-radius:16px !important;box-shadow:inset 0 0 0 1px rgba(31,50,67,.09),0 2px 7px rgba(31,50,67,.045) !important;}",
+        "html[data-niu-light76] [data-niu80-tone=\"nav\"] {background-color:rgba(255,255,255,.94) !important;border-radius:23px !important;box-shadow:0 0 0 1px rgba(31,50,67,.08),0 6px 20px rgba(31,50,67,.10) !important;-webkit-backdrop-filter:blur(16px) saturate(130%);backdrop-filter:blur(16px) saturate(130%);}",
+        "[data-niu80-tone=\"accent\"] {border-radius:18px !important;box-shadow:0 4px 15px rgba(31,50,67,.09) !important;}",
+        "[data-niu80-tone=\"control\"] {border-radius:12px !important;box-shadow:0 1px 3px rgba(31,50,67,.07) !important;}",
+        "[data-niu80-tone=\"icon\"] {border-radius:10px !important;}",
+        "[data-niu80-tone=\"row\"] {border-radius:10px !important;}",
+        "[data-niu76=\"qq-card\"][data-niu80-tone] {border-radius:20px !important;}",
+        "[data-niu76=\"qq-actions\"] > [data-niu80-tone=\"control\"],[data-niu76=\"header-actions\"] > [data-niu80-tone=\"control\"] {border-radius:12px !important;}",
+        "[data-niu76=\"bottom-item\"][data-niu80-tone] {border-radius:16px !important;}",
+        "[data-niu76=\"scroll-area\"] {scroll-padding-bottom:90px !important;}",
+        "html[data-niu76-fixed-nav] {scroll-padding-bottom:90px !important;}",
+        "@media(prefers-reduced-transparency:reduce){html[data-niu-light76] [data-niu80-tone=\"nav\"]{background-color:#fff !important;-webkit-backdrop-filter:none;backdrop-filter:none;}}"
+].join('\n');
       (document.head || document.documentElement).appendChild(style);
       const quick = ['添加QQ','购买商品','佣金记录','提现管理','系统消息','卡密兑换','卡密生成','幸运抽奖','VIP等级','推广链接','帮助中心','抖音火花'];
       const tabs = ['首页','QQ','秒赞','商城','我的'];
@@ -536,7 +484,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       const rgb = value => { const m=value.match(/^rgba?\(([^)]+)\)$/);if(!m)return null;const a=m[1].split(',').map(Number);return a.length>=3&&a.every(Number.isFinite)&&(a[3]===undefined||a[3]>.8)?a.slice(0,3):null; };
       const white = c => {const a=rgb(c.backgroundColor);return a&&Math.min(...a)>=222&&Math.max(...a)-Math.min(...a)<24;};
       const children = e => Array.from(e.children).filter(x=>visible(x));
-      let previous = new Map(), timer = 0;
+      let previous = new Map(), previousTone = new Map(), timer = 0;
       function scan(){
         if(!document.body)return;
         // Temporarily remove our own styling to classify the actual website theme and layout.
@@ -745,6 +693,66 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               if(/auto|scroll/.test(css.overflowY)&&node.scrollHeight>node.clientHeight+20&&!map.has(node)){mark(map,node,'scroll-area');break;}
             }
           }
+          // V8.0 changes visual decoration only. Existing website layout, DOM, links,
+          // values, event listeners, forms, dialogs and transaction flow stay intact.
+          const tones=new Map(), samples=new Map();
+          const surfaces=new Set(['panel','page-header','account','qq-card','notice','shop-section','shop-product','settings-group','like-header','empty-like']);
+          const inset=new Set(['qq-details','computer-row']);
+          const tiles=new Set(['quick-item','fund-item']);
+          const rows=new Set(['settings-row','qq-detail-row','notice-row','bottom-item']);
+          const darkText=e=>{const a=rgb(getComputedStyle(e).color);return !!a&&Math.max(...a)<155;};
+          const safeLight=e=>{
+            const c=getComputedStyle(e),a=rgb(c.backgroundColor);
+            if(c.backgroundImage!=='none')return false;
+            if(a&&Math.min(...a)<205)return false;
+            if(!darkText(e))return false;
+            // Avoid painting light over light-colored text on transparent/colored parent surfaces.
+            const leaves=Array.from(e.querySelectorAll('span,p,small,strong,b,label,h1,h2,h3,h4')).filter(k=>k.children.length===0&&k.textContent.trim()&&visible(k)).slice(0,30);
+            return !leaves.some(k=>{const fg=rgb(getComputedStyle(k).color);if(!fg||Math.min(...fg)<218)return false;let p=k;while(p&&p!==e){const c=getComputedStyle(p),a=rgb(c.backgroundColor);if(c.backgroundImage!=='none'||(a&&Math.min(...a)<190))return false;p=p.parentElement;}return true;});
+          };
+          const tagTone=(e,t)=>{
+            if(!e||protectedArea(e)||!visible(e)||tones.has(e))return;
+            const c=getComputedStyle(e);
+            if(!samples.has(t))samples.set(t,{e,before:[c.backgroundColor,c.borderTopLeftRadius,c.boxShadow]});
+            tones.set(e,t);
+          };
+          for(const [e,k] of map){
+            if(protectedArea(e))continue;
+            if(k==='quick-icon'){tagTone(e,'icon');continue;}
+            if(k==='shop-purchase'||k==='like-add'){tagTone(e,'control');continue;}
+            if(rows.has(k)){tagTone(e,'row');continue;}
+            if(!light)continue;
+            if(k==='bottom'||k==='top'){if(safeLight(e))tagTone(e,'nav');continue;}
+            if(surfaces.has(k)||inset.has(k)||tiles.has(k)){
+              if(safeLight(e))tagTone(e,surfaces.has(k)?'surface':inset.has(k)?'inset':'tile');
+              else if(getComputedStyle(e).backgroundImage!=='none'||rgb(getComputedStyle(e).backgroundColor))tagTone(e,'accent');
+            }
+          }
+          // Generic visual fallback for the real site's visible card and button components.
+          // No fixed account count, no dependence on exact class names, no synthetic clicks.
+          if(light){
+            const candidates=Array.from(body.querySelectorAll('button,a,[role="button"],div,section,article,header,nav,footer,li'));
+            for(const e of candidates){
+              if(tones.has(e)||protectedArea(e)||!visible(e))continue;
+              if(e.querySelector('input,select,textarea,[contenteditable="true"]'))continue;
+              const c=getComputedStyle(e),r=e.getBoundingClientRect();
+              const rad=parseFloat(c.borderTopLeftRadius)||0;
+              if(r.width<22||r.height<22||c.position==='fixed'&&r.height>160)continue;
+              const bg=rgb(c.backgroundColor),solid=!!bg,gradient=c.backgroundImage!=='none'&&c.backgroundImage.includes('gradient(');
+              const control=e.matches('button,[role="button"],a')||c.cursor==='pointer';
+              if(control&&r.height<=72&&r.width>=30&&(solid||gradient)&&rad>=4){tagTone(e,'control');continue;}
+              if(r.width>=innerWidth*.55&&r.height>=54&&r.height<=Math.max(500,innerHeight*.9)&&rad>=7&&!control){
+                if((solid||e.matches('section,article'))&&safeLight(e))tagTone(e,'surface');
+                else if(gradient&&r.height<300)tagTone(e,'accent');
+              }
+            }
+          }
+          for(const e of previousTone.keys())if(!tones.has(e))e.removeAttribute('data-niu80-tone');
+          for(const [e,t] of tones)if(e.getAttribute('data-niu80-tone')!==t)e.setAttribute('data-niu80-tone',t);
+          previousTone=tones;
+          window.__niuLayoutStats77.polishCounts={};
+          for(const t of tones.values())window.__niuLayoutStats77.polishCounts[t]=(window.__niuLayoutStats77.polishCounts[t]||0)+1;
+          window.__niuLayoutStats77.polishSamples=samples;
           for(const e of previous.keys()) if(!map.has(e))e.removeAttribute('data-niu76');
           for(const [e,k] of map) if(e.getAttribute('data-niu76')!==k)e.setAttribute('data-niu76',k);
           previous=map;
@@ -776,8 +784,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       const layoutKinds=['quick-grid','qq-card','qq-details','qq-actions','fund-grid','fund-item','settings-group','settings-row','shop-grid','shop-product','shop-filter','like-header','empty-like','bottom'];
       const actual={};
       for(const kind of layoutKinds){const els=Array.from(document.querySelectorAll('[data-niu76="'+kind+'"]'));if(!els.length)continue;const e=els[0],c=getComputedStyle(e),r=e.getBoundingClientRect();actual[kind]={n:els.length,display:c.display,columns:c.gridTemplateColumns,flex:c.flexDirection,w:Math.round(r.width),h:Math.round(r.height),bg:c.backgroundColor,radius:c.borderTopLeftRadius};}
+      const polishActual={};
+      for(const [kind,sample] of (stats.polishSamples||new Map())){if(!sample.e.isConnected)continue;const c=getComputedStyle(sample.e);const after=[c.backgroundColor,c.borderTopLeftRadius,c.boxShadow];polishActual[kind]={changed:after.some((v,i)=>v!==sample.before[i]),before:sample.before,after};}
       return [
         'layout_origin=trusted',
+        'ui_mode=original_web_visual_only',
+        'polish_matches='+JSON.stringify(stats.polishCounts||{}),
+        'polish_actual='+JSON.stringify(polishActual),
         'layout_script='+String(!!window.__niuLayout76),
         'layout_state='+String(stats.state||'not_started'),
         'layout_scans='+String(stats.scans||0),
