@@ -496,6 +496,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         '[data-niu76="header-actions"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px !important;}',
         'html[data-niu-light76] [data-niu76="shop-product"] {background-color:#fff !important;background-image:none !important;border:1px solid #e7ece9 !important;border-radius:17px !important;box-shadow:0 2px 7px rgba(20,42,39,.035) !important;}',
         '[data-niu76="shop-product"] {box-sizing:border-box !important;min-height:64px !important;padding:10px 12px !important;}',
+        '[data-niu76="shop-grid"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:10px !important;align-items:stretch !important;}',
+        '[data-niu76="shop-grid"] > [data-niu76="shop-product"] {display:flex !important;flex-direction:column !important;align-items:stretch !important;justify-content:space-between !important;gap:8px !important;min-width:0 !important;width:auto !important;max-width:none !important;min-height:128px !important;height:auto !important;margin:0 !important;}',
+        '[data-niu76="shop-grid"] > [data-niu76="shop-product"] > * {min-width:0 !important;max-width:100% !important;overflow-wrap:anywhere;}',
+        '[data-niu76="shop-purchase"] {width:100% !important;min-height:44px !important;border-radius:12px !important;box-sizing:border-box !important;}',
+        '@media(max-width:360px){[data-niu76="shop-grid"]{grid-template-columns:minmax(0,1fr) !important;}}',
         '[data-niu76="shop-product"] button {border-radius:14px !important;min-height:44px !important;}',
         '[data-niu76="shop-filter"] {display:flex !important;flex-wrap:wrap !important;gap:6px !important;}',
         '[data-niu76="shop-filter"] > * {min-width:0 !important;max-width:100% !important;border-radius:12px !important;}',
@@ -503,6 +508,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         '[data-niu76="fund-item"] {display:flex !important;align-items:center !important;justify-content:flex-start !important;gap:8px !important;min-width:0 !important;min-height:44px !important;width:auto !important;border-radius:13px !important;padding:7px 10px !important;box-sizing:border-box !important;}',
         'html[data-niu-light76] [data-niu76="fund-item"] {background-color:#f6f8f7 !important;}',
         '[data-niu76="settings-row"] {min-height:46px !important;border-radius:12px !important;}',
+        '[data-niu76="fund-grid"] > [data-niu76="fund-item"] {display:flex !important;flex-direction:row !important;align-items:center !important;justify-content:flex-start !important;gap:8px !important;min-height:52px !important;height:auto !important;text-align:left !important;margin:0 !important;}',
+        '[data-niu76="fund-item"] > * {min-width:0 !important;margin:0 !important;max-width:100% !important;}',
+        'html[data-niu-light76] [data-niu76="settings-group"] {margin-block:12px !important;border-radius:20px !important;box-shadow:none !important;}',
+        'html[data-niu-light76] [data-niu76="settings-row"] {background-color:#fff !important;border-radius:0 !important;border-bottom:1px solid #edf0ee !important;}',
+        '[data-niu76="like-header"] {display:flex !important;flex-wrap:wrap !important;align-items:center !important;justify-content:space-between !important;gap:10px !important;padding:14px !important;box-sizing:border-box !important;}',
+        'html[data-niu-light76] [data-niu76="like-header"] {background:#fff !important;border:1px solid #e7ece9 !important;border-radius:20px !important;}',
+        '[data-niu76="like-add"] {min-height:44px !important;border-radius:12px !important;}',
+        '[data-niu76="empty-like"] {flex-direction:column !important;gap:12px !important;min-height:210px !important;margin-block:14px !important;padding:20px !important;box-sizing:border-box !important;}',
         '[data-niu76="empty-like"] {min-height:150px !important;display:flex !important;align-items:center !important;justify-content:center !important;text-align:center !important;border-radius:22px !important;}',
         'html[data-niu-light76] [data-niu76="empty-like"] {background-color:#fff !important;border:1px solid #edf0ee !important;}',
         '[data-niu76="dialog"] {border-radius:24px !important;border-color:#e4e9e6 !important;}',
@@ -584,7 +597,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             const settings=['系统消息','公告中心','管理下级','分站域名','网站配置','个人资料','VIP等级','推广链接','帮助中心','幸运抽奖','退出登录'];
             const filters=['等级加速/豪华全套','群管助手/独立群管','云端助手/多种功能','电脑代挂/只挂电脑'];
             const whole=normalize(body.innerText);
-            const page=whole.includes('资金管理')&&whole.includes('账户与服务')?'profile':whole.includes('商品商城')&&whole.includes('服务套餐')?'shop':whole.includes('秒赞助手')&&whole.includes('暂无秒赞账号')?'like':whole.includes('云端代挂')&&whole.includes('找回QQ')?'qq':whole.includes('快捷操作')?'home':'other';
+            const page=whole.includes('资金管理')&&whole.includes('账户与服务')?'profile':whole.includes('商品商城')&&whole.includes('服务套餐')?'shop':(whole.includes('秒赞助手')&&(whole.includes('暂无秒赞账号')||whole.includes('暂无账号')||whole.includes('添加QQ'))&&!whole.includes('商品商城'))?'like':whole.includes('云端代挂')&&whole.includes('找回QQ')?'qq':whole.includes('快捷操作')?'home':'other';
             window.__niuLayoutStats77.page=page;
             const areas=nodes.filter(e=>{if(!visible(e)||protectedArea(e))return false;const r=e.getBoundingClientRect();return r.width>=innerWidth*.53&&r.height>=28&&r.height<Math.max(innerHeight*1.4,600);});
             // Choose the innermost matching container; never classify the full page as a card.
@@ -634,14 +647,28 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               window.__niuLayoutStats77.qqAnchorTrace=trace;
             }
             if(page==='like'){
-              select((t,e)=>t.includes('秒赞助手')&&t.includes('添加QQ')&&!t.includes('暂无秒赞账号')&&t.length<70,'page-header');
-              select((t,e)=>t==='暂无秒赞账号'&&e.getBoundingClientRect().height>=60,'empty-like');
+              select((t,e)=>t.includes('秒赞助手')&&t.includes('添加QQ')&&!t.includes('暂无秒赞账号')&&!t.includes('暂无账号')&&t.length<90,'like-header');
+              const emptyLabels=['暂无秒赞账号','暂无账号','暂无数据'];
+              const empties=Array.from(body.querySelectorAll('div,p,span,section')).slice(0,3500).filter(e=>visible(e)&&!protectedArea(e)&&emptyLabels.includes(label(e))&&!children(e).some(k=>label(k)===label(e)));
+              for(const leaf of empties){let candidate=null,e=leaf.parentElement;for(let d=0;e&&e!==body&&d<6;d++,e=e.parentElement){const r=e.getBoundingClientRect();if(!emptyLabels.includes(label(e))||protectedArea(e))break;if(r.width>=innerWidth*.55&&r.height>=50){candidate=e;break;}}if(candidate)map.set(candidate,'empty-like');}
+              for(const [header,kind] of Array.from(map.entries()))if(kind==='like-header'){const candidates=Array.from(header.querySelectorAll('button,a,[role="button"],div')).filter(e=>visible(e)&&label(e)==='添加QQ');const button=candidates.find(e=>e.matches('button,a,[role="button"]'))||candidates.find(e=>!candidates.some(k=>k!==e&&e.contains(k)));if(button)map.set(button,'like-add');}
             }
             if(page==='shop'){
               select((t,e)=>t.includes('商品商城')&&t.includes('账户余额')&&t.includes('会员等级')&&t.includes('在线购买')&&t.length<350,'page-header');
               select((t,e)=>t.includes('服务套餐')&&t.includes('云端代挂')&&t.includes('秒赞助手')&&t.includes('购买')&&t.length<1500,'shop-section');
               select((t,e)=>/¥|￥/.test(t)&&t.endsWith('购买')&&t.length<110&&e.getBoundingClientRect().height>=42&&Array.from(e.querySelectorAll('button,a,[role="button"],div,span')).some(k=>label(k)==='购买'),'shop-product');
               for(const e of areas){const kids=children(e);if(kids.length>=2&&kids.length<=5&&kids.filter(k=>filters.includes(label(k))).length===kids.length)map.set(e,'shop-filter');}
+              const products=Array.from(map.entries()).filter(([,kind])=>kind==='shop-product').map(([e])=>e);
+              const parents=new Set(products.map(e=>e.parentElement).filter(Boolean));
+              for(const parent of parents){
+                const kids=children(parent);
+                if(kids.length>=2&&kids.length<=24&&kids.every(e=>products.includes(e))&&!protectedArea(parent)){map.set(parent,'shop-grid');
+                  for(const product of kids){
+                    const buttons=Array.from(product.querySelectorAll('button,a,[role="button"]')).filter(e=>visible(e)&&label(e)==='购买');
+                    if(buttons.length===1)map.set(buttons[0],'shop-purchase');
+                  }
+                }
+              }
             }
             if(page==='profile'){
               for(const e of areas){
@@ -651,7 +678,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               for(const group of ['资金管理','消息中心','高级功能','账户与服务']){
                 select((t,e)=>t.startsWith(group)&&t.length>group.length+6&&t.length<220&&settings.concat(fund).filter(x=>t.includes(x)).length>=2,'settings-group');
               }
-              for(const e of areas){if(settings.includes(label(e))&&e.getBoundingClientRect().height>=32&&e.getBoundingClientRect().height<=76&&!map.has(e))map.set(e,'settings-row');}
+              const groups=Array.from(map.entries()).filter(([,k])=>k==='settings-group').map(([e])=>e);
+              for(const group of groups){
+                const rows=Array.from(group.querySelectorAll('a,button,[role="button"],div,li')).filter(e=>{if(!visible(e)||protectedArea(e)||!settings.includes(label(e))||map.has(e))return false;const r=e.getBoundingClientRect();return r.width>=group.getBoundingClientRect().width*.70&&r.height>=28&&r.height<=100;});
+                for(const row of rows){if(!rows.some(k=>k!==row&&k.contains(row)))map.set(row,'settings-row');}
+              }
             }
             for(const e of nodes){
               if(!light||map.has(e)||!visible(e))continue;
@@ -718,6 +749,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       const remote=document.getElementById('niu-remote-style');
       let rules=0;try{rules=style&&style.sheet?style.sheet.cssRules.length:0;}catch(_){}
       const computed=grid?getComputedStyle(grid):null;
+      const layoutKinds=['quick-grid','qq-card','qq-details','qq-actions','fund-grid','fund-item','settings-group','settings-row','shop-grid','shop-product','shop-filter','like-header','empty-like','bottom'];
+      const actual={};
+      for(const kind of layoutKinds){const els=Array.from(document.querySelectorAll('[data-niu76="'+kind+'"]'));if(!els.length)continue;const e=els[0],c=getComputedStyle(e),r=e.getBoundingClientRect();actual[kind]={n:els.length,display:c.display,columns:c.gridTemplateColumns,flex:c.flexDirection,w:Math.round(r.width),h:Math.round(r.height),bg:c.backgroundColor,radius:c.borderTopLeftRadius};}
       return [
         'layout_origin=trusted',
         'layout_script='+String(!!window.__niuLayout76),
@@ -728,6 +762,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         'layout_known_quick_labels='+String(stats.knownQuickLabels||0),
         'layout_page='+String(stats.page||'unknown'),
         'layout_matches='+JSON.stringify(stats.counts||{}),
+        'layout_actual='+JSON.stringify(actual),
         'layout_grid='+String(computed?computed.display:'none')+' columns='+String(computed?computed.gridTemplateColumns:'none'),
         'qq_anchor_trace='+JSON.stringify(stats.page==='qq'?(stats.qqAnchorTrace||[]):[]),
         'qq_card_sizes='+JSON.stringify(Array.from(document.querySelectorAll('[data-niu76="qq-card"]')).slice(0,6).map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.width),Math.round(r.height)];})),
