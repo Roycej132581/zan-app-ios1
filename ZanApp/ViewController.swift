@@ -460,16 +460,18 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         'html[data-niu-light76] body {background:#f5f6f7 !important;}',
         '[data-niu76="panel"] {background-color:#fff !important;border-color:rgba(26,40,36,.08) !important;border-radius:22px !important;box-shadow:0 3px 16px rgba(20,42,39,.045) !important;}',
         '[data-niu76="top"] {background-color:rgba(255,255,255,.94) !important;border-color:rgba(26,40,36,.08) !important;}',
-        '[data-niu76="quick-grid"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;grid-auto-rows:auto !important;gap:8px !important;align-items:stretch !important;}',
-        '[data-niu76="quick-item"] {display:flex !important;flex-direction:row !important;align-items:center !important;justify-content:flex-start !important;gap:8px !important;text-align:left !important;min-width:0 !important;width:auto !important;max-width:none !important;min-height:52px !important;height:auto !important;padding:8px 10px !important;box-sizing:border-box !important;border:1px solid #edf0ef !important;border-radius:15px !important;background:#f7f9f8 !important;box-shadow:none !important;font-size:13px !important;line-height:1.3 !important;}',
+        '[data-niu76="quick-grid"] {display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;grid-auto-rows:auto !important;gap:6px !important;align-items:stretch !important;}',
+        '[data-niu76="quick-item"] {display:flex !important;flex-direction:row !important;align-items:center !important;justify-content:flex-start !important;gap:8px !important;text-align:left !important;min-width:0 !important;width:auto !important;max-width:none !important;min-height:46px !important;height:auto !important;padding:6px 9px !important;box-sizing:border-box !important;border:1px solid #e9eeec !important;border-radius:14px !important;background:#fff !important;box-shadow:none !important;font-size:13px !important;line-height:1.3 !important;}',
         'html:not([data-niu-light76]) [data-niu76="quick-item"] {background:transparent !important;border-color:rgba(255,255,255,.15) !important;}',
         'html:not([data-niu-light76]) [data-niu76="bottom"] {background:rgba(30,30,32,.96) !important;border-color:rgba(255,255,255,.15) !important;}',
         '[data-niu76="quick-item"] > * {margin:0 !important;min-width:0;}',
-        '[data-niu76="quick-icon"] {flex:0 0 32px !important;width:32px !important;height:32px !important;min-width:32px !important;min-height:0 !important;border-radius:10px !important;display:flex !important;align-items:center !important;justify-content:center !important;}',
+        '[data-niu76="quick-icon"] {flex:0 0 28px !important;width:28px !important;height:28px !important;min-width:28px !important;min-height:0 !important;border-radius:10px !important;display:flex !important;align-items:center !important;justify-content:center !important;}',
         '[data-niu76="quick-icon"] svg {width:19px !important;height:19px !important;}',
         '[data-niu76="quick-text"] {white-space:normal !important;overflow-wrap:anywhere !important;text-align:left !important;flex:1 1 auto !important;}',
         '[data-niu76="bottom"] {background:rgba(255,255,255,.96) !important;border:1px solid rgba(24,48,43,.09) !important;border-radius:30px !important;box-shadow:0 5px 22px rgba(20,42,39,.09) !important;-webkit-backdrop-filter:blur(18px) saturate(130%);backdrop-filter:blur(18px) saturate(130%);box-sizing:border-box !important;}',
         '[data-niu76="bottom-item"] {border-radius:22px !important;}',
+        '[data-niu76="scroll-area"] {scroll-padding-bottom:90px !important;}',
+        'html[data-niu76-fixed-nav] {scroll-padding-bottom:90px !important;}',
         '[data-niu76="account"] {background-color:#fff !important;border-radius:24px !important;border-color:#e8eeeb !important;box-shadow:0 5px 20px rgba(20,42,39,.06) !important;}',
         '[data-niu76="account-actions"] {display:grid !important;grid-template-columns:1fr 1fr !important;gap:8px !important;}',
         '[data-niu76="account-actions"] > * {width:auto !important;min-width:0 !important;border-radius:14px !important;}',
@@ -564,6 +566,25 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               if(rounded&&r.width>innerWidth*.65&&t.includes('二次登录')&&(t.includes('登录电脑')||t.includes('电脑离线')||t.includes('电脑在线'))&&t.length<500){mark(map,e,'account');continue;}
               if(rounded&&r.width>innerWidth*.65&&t.includes('系统消息')&&t.includes('查看全部消息')&&t.length<800){mark(map,e,'notice');continue;}
               if(rounded&&r.width>innerWidth*.45&&r.height>65)mark(map,e,'panel');
+            }
+          }
+          // Reserve scroll-to-view space for a detected fixed bottom bar without moving original controls.
+          const navEntry=Array.from(map.entries()).find(([,kind])=>kind==='bottom');
+          let fixedNav=false;
+          if(navEntry){
+            let nav=navEntry[0];
+            for(let i=0;nav&&i<5;i++,nav=nav.parentElement){
+              if(getComputedStyle(nav).position==='fixed'){fixedNav=true;break;}
+            }
+          }
+          document.documentElement.toggleAttribute('data-niu76-fixed-nav',fixedNav);
+          if(fixedNav){
+            const grid=Array.from(map.entries()).find(([,kind])=>kind==='quick-grid');
+            let node=grid?grid[0].parentElement:null;
+            for(let i=0;node&&i<10;i++,node=node.parentElement){
+              if(node===body||node===document.documentElement)break;
+              const css=getComputedStyle(node);
+              if(/auto|scroll/.test(css.overflowY)&&node.scrollHeight>node.clientHeight+20&&!map.has(node)){mark(map,node,'scroll-area');break;}
             }
           }
           for(const e of previous.keys()) if(!map.has(e))e.removeAttribute('data-niu76');
