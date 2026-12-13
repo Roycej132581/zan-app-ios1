@@ -552,7 +552,7 @@ private struct NativeHome: View {
                         HStack(alignment: .center, spacing: 12) {
                             VStack(alignment: .leading, spacing: 8) {
                                 Label("NIUNIU WORKSPACE", systemImage: "circle.hexagongrid.fill")
-                                    .font(.caption2.weight(.semibold)).tracking(1)
+                                    .font(.caption2.weight(.semibold))
                                     .foregroundStyle(.secondary)
                                 Text("你的云端工作台").font(.title2.weight(.semibold))
                                 Text("管理账号、任务与服务").font(.footnote).foregroundStyle(.secondary)
