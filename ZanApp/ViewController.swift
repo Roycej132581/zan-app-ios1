@@ -472,7 +472,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         "[data-niu76=\"scroll-area\"] {scroll-padding-bottom:90px !important;}",
         "html[data-niu76-fixed-nav] {scroll-padding-bottom:90px !important;}",
         "@media(prefers-reduced-transparency:reduce){html[data-niu-light76] [data-niu80-tone=\"nav\"]{background-color:#fff !important;-webkit-backdrop-filter:none;backdrop-filter:none;}}"
-].join('\n');
+      ].join('\n');
       (document.head || document.documentElement).appendChild(style);
       const quick = ['添加QQ','购买商品','佣金记录','提现管理','系统消息','卡密兑换','卡密生成','幸运抽奖','VIP等级','推广链接','帮助中心','抖音火花'];
       const tabs = ['首页','QQ','秒赞','商城','我的'];
