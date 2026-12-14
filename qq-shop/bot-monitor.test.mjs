@@ -1,1 +1,5 @@
 import assert from 'node:assert/strict';import {monitorReporter} from './bot-monitor.mjs';let now=1000,calls=[];const r=monitorReporter({token:'test',mode:'test',clock:()=>now,fetcher:async(url,o)=>{assert.equal(o.headers.Authorization,'Bearer test');calls.push(JSON.parse(o.body));return Response.json({ok:true})}});await r.onHeartbeat();await r.onHeartbeat();now+=30001;await r.onHeartbeat();await r.onOffline();assert.deepEqual(calls.map(x=>x.state),['heartbeat','heartbeat','offline']);assert.ok(calls.every(x=>x.mode==='test'));console.log('Heartbeat report is rate limited, ordered and test-scoped');
+let attempts=0;const logs=[];let time=0;
+const probe=monitorReporter({token:'mock',mode:'production',clock:()=>time,log:s=>logs.push(s),fetcher:async()=>new Response(null,{status:++attempts===1?401:200})});
+await probe.onHeartbeat();await probe.onHeartbeat();time=30001;await probe.onHeartbeat();time=60002;await probe.onHeartbeat();
+assert.equal(attempts,3);assert.deepEqual(logs,['Runtime monitor HTTP_401','Runtime monitor OK']);

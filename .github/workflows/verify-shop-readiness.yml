@@ -45,5 +45,12 @@ jobs:
           for(const [label,path,method] of [['ROOT','/','HEAD'],['MERCHANT','/api/merchant/info','POST']]){
            try{const r=await fetch('https://pay.336sc.cn'+path,{method,redirect:'manual',signal:AbortSignal.timeout(15000),...(method==='POST'?{headers:{'Content-Type':'application/x-www-form-urlencoded'},body:''}:{})});console.log('RUNNER_'+label+'_HTTP_'+r.status);await r.body?.cancel();}catch(e){console.log('RUNNER_'+label+'_'+(['TimeoutError','AbortError'].includes(e?.name)?'TIMEOUT':'NETWORK_FAILED'));}
           }
+          const {createHmac}=await import('node:crypto');
+          for(const [label,path,scope,body,expected] of [['MONITOR','/bot/runtime-report','niuniu-shop-runtime-report-v1',{mode:'invalid-probe',state:'invalid-probe'},400],['DELIVERY','/bot/claim','niuniu-shop-bot-delivery-v1',{},503]]){
+            const token=createHmac('sha256',process.env.SHOP_ADMIN_TOKEN).update(scope).digest('hex');
+            const r=await fetch(base+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(10000)});
+            console.log(label+'_SCOPE_HTTP='+r.status);
+            if(r.status!==expected)process.exitCode=1;
+          }
           console.log('NO_ORDERS_CREATED_PAYMENT_REMAINS_DISABLED');
           JS
