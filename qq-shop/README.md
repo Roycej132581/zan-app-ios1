@@ -1,2 +1,4 @@
 # 牛牛购物机器人 1906469503 — V1.0 order engine
 Supports personal WeChat, Alipay and QQ Wallet QR payment instructions, manual ledger confirmation, encrypted inventory, unique receipts and idempotent allocation. Payment screenshots are only requests for manual review. The module has no public HTTP routes; the future authenticated admin adapter and verified QQ transport are required before real use. Never commit real card keys, payment codes, database files, or secrets. Keep a backed-up random 32-byte encryption key outside Git. Merchant notifications must be independently verified before calling confirmation. Real QR images, catalog/prices, administrator authorization, QQ AppSecret, delivery adapter and deployment are not configured yet. The current tests use mock card values only. No charges or actual deliveries.
+
+Initial validation: exercise all three payment methods with fake orders and inventory only.
