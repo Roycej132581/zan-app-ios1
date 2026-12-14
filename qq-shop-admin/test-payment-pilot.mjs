@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pilotStatus,pilotCreate,pilotQuery,pilotNotify} from './src/payment-pilot.mjs';
+import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck} from './src/payment-pilot.mjs';
 const store=()=>{const m=new Map();return {get:async k=>m.get(k),put:async(k,v)=>m.set(k,structuredClone(v))}};
 test('isolated single-cent pilot only creates once, requires explicit acknowledgement, verifies query and callback',async()=>{
  const s=store();let creates=0;
@@ -19,4 +19,17 @@ test('ambiguous provider failure never creates a second test order',async()=>{
  const s=store();let n=0;const client={createOrder:async()=>{n++;throw Error('PAYMENT_NETWORK_FAILED')}};
  const p=await pilotCreate(s,client,{checked:true,cents:1});assert.equal(p.state,'review');
  assert.equal((await pilotCreate(s,client,{checked:true,cents:1})).id,p.id);assert.equal(n,1);
+});
+
+test('scheduled verification checks only existing paid pilot and never creates another order',async()=>{
+ const s=store();let creates=0,queries=0;
+ const client={createOrder:async x=>{creates++;return {...x,tradeNo:'pilot-trade',payUrl:'https://pay.336sc.cn/cashier/pilot-trade'}},lookupOrder:async x=>{queries++;return {...x,status:'1'}}};
+ assert.deepEqual(await pilotScheduledCheck(s,client),{checked:false});
+ const p=await pilotCreate(s,client,{checked:true,cents:1});
+ assert.deepEqual(await pilotScheduledCheck(s,client),{checked:false});
+ await pilotQuery(s,client,{id:p.id});
+ assert.deepEqual(await pilotScheduledCheck(s,client),{checked:true,verified:true});
+ assert.equal((await pilotStatus(s)).scheduledCheck.verified,true);
+ assert.deepEqual(await pilotScheduledCheck(s,client),{checked:false});
+ assert.equal(creates,1);assert.equal(queries,2);
 });

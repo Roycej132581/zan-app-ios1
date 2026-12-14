@@ -7,7 +7,7 @@ import {initRequests,status,submit,listRequests,review,claim,delivered} from './
 import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './support.mjs';
 import {initMonitor,record,overview} from './monitor.mjs';
 import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,paymentService} from './payments.mjs';
-import {pilotStatus,pilotCreate,pilotQuery,pilotNotify} from './payment-pilot.mjs';
+import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck} from './payment-pilot.mjs';
 import {callbackParams,reconcileBatch,serialQueue} from './payment-recovery.mjs';
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
 const out=(d,status=200)=>Response.json(d,{status,headers});
@@ -37,7 +37,11 @@ export class Inventory extends DurableObject {
  }catch(e){return out({error:typeof e.message==='string'&&/^[A-Z_]{1,50}$/.test(e.message)?e.message:'PILOT_FAILED'},400);}
  }
  if(p==='/payment-reconcile-batch'&&req.method==='POST'){
- if(!settlementEnabled(this.env))return out({ok:true,checked:0,disabled:true});
+ if(!settlementEnabled(this.env)){
+ const pilot=await pilotStatus(this.ctx.storage);
+ if(pilot?.state!=='paid'||pilot.scheduledCheck?.verified||pilot.scheduledCheck?.attempts>=3)return out({ok:true,checked:0,disabled:true});
+ return out({ok:true,...await this.pilotQueue(()=>pilotScheduledCheck(this.ctx.storage,clientFor(this.env,{diagnostic:true,pilot:true})))});
+ }
  const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
  const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),enabled:true});
  return out({ok:true,...await reconcileBatch(this.sql,service)});
@@ -94,7 +98,6 @@ export class Inventory extends DurableObject {
  }
 }
 export default {async scheduled(event,env,ctx){
- if(!settlementEnabled(env))return;
  const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));
  ctx.waitUntil(stub.fetch('https://internal/payment-reconcile-batch',{method:'POST'}).then(r=>{if(!r.ok)throw Error('RECONCILE_BATCH_FAILED')}));
  },async fetch(req,env){const p=new URL(req.url).pathname;if(p==='/'&&req.method==='GET')return new Response(html,{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});if(p==='/health'&&req.method==='GET')return out({ok:true,configured:typeof env.SHOP_ADMIN_TOKEN==='string'&&env.SHOP_ADMIN_TOKEN.length>=32&&/^[a-f0-9]{64}$/.test(env.SHOP_CARD_KEY||''),mode:'manual-orders',appid:'1906469503'});
