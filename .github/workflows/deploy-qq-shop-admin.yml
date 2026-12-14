@@ -90,6 +90,11 @@ jobs:
               [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url/api/payment-config")" == 401 ]]
               [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url/pay/mengbai/notify")" == 503 ]]
               [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data '{}' "$url/api/payment-pilot-create")" == 401 ]]
+              [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url/pay/mengbai/pilot-notify")" == 400 ]]
+              [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data '' "$url/pay/mengbai/pilot-notify")" == 400 ]]
+              curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/payment-pilot" -o "$tmp/pilot"
+              jq -e '.ok' "$tmp/pilot" >/dev/null
+              echo CALLBACK_EMPTY_GET_POST_REJECTED
               node --input-type=module <<'JS'
           import {createHmac} from 'node:crypto';
           const token=createHmac('sha256',process.env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-requests-v1').digest('hex');

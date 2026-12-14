@@ -8,31 +8,31 @@ import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './supp
 import {initMonitor,record,overview} from './monitor.mjs';
 import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,paymentService} from './payments.mjs';
 import {pilotStatus,pilotCreate,pilotQuery,pilotNotify} from './payment-pilot.mjs';
-import {callbackParams,reconcileBatch} from './payment-recovery.mjs';
+import {callbackParams,reconcileBatch,serialQueue} from './payment-recovery.mjs';
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
 const out=(d,status=200)=>Response.json(d,{status,headers});
 function validAuth(req,env){const a=Buffer.from(req.headers.get('Authorization')||''),b=Buffer.from('Bearer '+(env.SHOP_ADMIN_TOKEN||''));return a.length===b.length&&timingSafeEqual(a,b)}
 function seal(v,key){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',key,iv),body=Buffer.concat([c.update(v,'utf8'),c.final()]);return Buffer.concat([iv,c.getAuthTag(),body]).toString('base64')}
 export class Inventory extends DurableObject {
- constructor(ctx,env){super(ctx,env);this.ctx=ctx;this.env=env;this.sql=ctx.storage.sql;this.sql.exec('CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY,sku TEXT NOT NULL,cipher TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,created INTEGER NOT NULL,order_id TEXT UNIQUE)');setup(this.sql);initRequests(this.sql);setupSupport(this.sql);initMonitor(this.sql);initPayment(this.sql);}
+ constructor(ctx,env){super(ctx,env);this.ctx=ctx;this.env=env;this.pilotQueue=serialQueue();this.sql=ctx.storage.sql;this.sql.exec('CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY,sku TEXT NOT NULL,cipher TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,created INTEGER NOT NULL,order_id TEXT UNIQUE)');setup(this.sql);initRequests(this.sql);setupSupport(this.sql);initMonitor(this.sql);initPayment(this.sql);}
  stock(){const counts=Object.fromEntries(this.sql.exec('SELECT sku, COUNT(*) AS n FROM cards WHERE order_id IS NULL GROUP BY sku').toArray().map(x=>[x.sku,x.n]));return catalog.variants.map(v=>({...v,stock:counts[v.id]||0}));}
  async fetch(req){const p=new URL(req.url).pathname;if(p==='/availability'&&req.method==='GET')return out({ok:true,items:this.stock().map(({id,name,cents,stock})=>({id,name,cents,available:stock>0}))});if(p==='/stock'&&req.method==='GET')return out({ok:true,items:this.stock()});if(p==='/orders'&&req.method==='GET')return out({ok:true,orders:listOrders(this.sql)});
  if(p==='/overview'&&req.method==='GET')return out({ok:true,...overview(this.sql),deliveryEnabled:paymentConfiguration(this.env,this.sql).deliveryEnabled,paymentEnabled:paymentConfiguration(this.env,this.sql).accepting});
  if(['/payment-pilot','/payment-pilot-create','/payment-pilot-query','/payment-pilot-notify'].includes(p)){
  try{
  if(p==='/payment-pilot'&&req.method==='GET')return out({ok:true,pilot:await pilotStatus(this.ctx.storage)});
- // A dedicated storage transaction lock prevents duplicate external create calls.
+ // Serialize pilot operations without resetting the Durable Object on a rejected notification.
  if(paymentEnabled(this.env)||settlementEnabled(this.env))return out({error:'PILOT_DISABLED'},503);
  const client=clientFor(this.env,{diagnostic:true,pilot:true});
  if(p==='/payment-pilot-notify'&&req.method==='GET'){
   const query=new URL(req.url).search;if(query.length>8192)return out({error:'TOO_LARGE'},413);
-  await this.ctx.blockConcurrencyWhile(()=>pilotNotify(this.ctx.storage,client,query,req.headers.get('X-Callback-Method')||'GET'));
+  await this.pilotQueue(()=>pilotNotify(this.ctx.storage,client,query,req.headers.get('X-Callback-Method')||'GET'));
   return new Response('success',{headers:{...headers,'Content-Type':'text/plain'}});
  }
  if(req.method!=='POST'||p==='/payment-pilot')return out({error:'INVALID_INPUT'},400);
  const raw=await req.text();if(raw.length>256)return out({error:'INVALID_INPUT'},400);
  const d=JSON.parse(raw);
- const pilot=await this.ctx.blockConcurrencyWhile(()=>p==='/payment-pilot-create'?pilotCreate(this.ctx.storage,client,d):p==='/payment-pilot-query'?pilotQuery(this.ctx.storage,client,d):Promise.reject(Error('INVALID_INPUT')));
+ const pilot=await this.pilotQueue(()=>p==='/payment-pilot-create'?pilotCreate(this.ctx.storage,client,d):p==='/payment-pilot-query'?pilotQuery(this.ctx.storage,client,d):Promise.reject(Error('INVALID_INPUT')));
  return out({ok:true,pilot});
  }catch(e){return out({error:typeof e.message==='string'&&/^[A-Z_]{1,50}$/.test(e.message)?e.message:'PILOT_FAILED'},400);}
  }
@@ -104,9 +104,10 @@ export default {async scheduled(event,env,ctx){
  const params=new URLSearchParams(raw),ids=params.getAll('out_trade_no');
  const pilot=p.endsWith('/pilot-notify')||(ids.length===1&&/^pilot-[a-f0-9-]{36}$/.test(ids[0]));
  if(!pilot&&!settlementEnabled(env))return out({error:'PAYMENT_DISABLED'},503);
+ if(ids.length!==1||!ids[0]||params.getAll('sign').length!==1||!params.get('sign'))return out({error:'INVALID_NOTIFICATION'},400);
  const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));
- return stub.fetch(new Request('https://internal/'+(pilot?'payment-pilot-notify':'payment-notify')+'?'+params.toString(),{headers:{'X-Callback-Method':req.method}}));
- }catch{return out({error:'INVALID_NOTIFICATION'},400)}
+ return await stub.fetch(new Request('https://internal/'+(pilot?'payment-pilot-notify':'payment-notify')+'?'+params.toString(),{headers:{'X-Callback-Method':req.method}}));
+ }catch{return out({error:'CALLBACK_REQUEST_FAILED'},400)}
  }
  if(p==='/bot/checkout'&&req.method==='POST'){
  if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32)return out({error:'NOT_CONFIGURED'},503);

@@ -20,3 +20,15 @@ export async function reconcileBatch(db,service,now=Date.now){
  }
  return {checked:rows.length,paid,failed};
 }
+
+ // Keep business errors out of Durable Object initialization gates. A failed callback must not reset the object.
+export function serialQueue(limit=8){
+ let tail=Promise.resolve(),pending=0;
+ return fn=>{
+  if(pending>=limit)return Promise.reject(Error('PILOT_BUSY'));
+  pending++;
+  const result=tail.then(fn);
+  tail=result.then(()=>{pending--},()=>{pending--});
+  return result;
+ };
+}
