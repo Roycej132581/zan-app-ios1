@@ -1,5 +1,6 @@
 import {monitorReporter} from './bot-monitor.mjs';
 import {run} from './bot-session.mjs';
+import {groupMenuReply} from './bot-group.mjs';
 import {customerReply} from './bot-requests.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
@@ -51,6 +52,6 @@ export function configuration(env){
  // Separate scoped delivery token; no merchant or inventory encryption keys in bot runtime.
  const deliveryToken=env.SHOP_BOT_DELIVERY_TOKEN?.trim();
  const deliveryEnabled=env.SHOP_QQ_DELIVERY_ENABLED==='true'&&env.SHOP_PAYMENT_VERIFIED==='true'&&/^[a-f0-9]{64}$/.test(deliveryToken||'');
- return {secret,...monitorReporter({token:env.SHOP_BOT_MONITOR_TOKEN,mode:'production'}),reply:(message,openid)=>customerReply(message,openid,{availabilityToken,requestToken,supportToken,paymentEnabled:env.SHOP_PAYMENT_ENABLED==='true'&&env.SHOP_PAYMENT_VERIFIED==='true',deliveryEnabled,deliveryToken})};
+ return {secret,...monitorReporter({token:env.SHOP_BOT_MONITOR_TOKEN,mode:'production'}),groupReply:(message,context)=>groupMenuReply(message,{...context,token:availabilityToken}),reply:(message,openid)=>customerReply(message,openid,{availabilityToken,requestToken,supportToken,paymentEnabled:env.SHOP_PAYMENT_ENABLED==='true'&&env.SHOP_PAYMENT_VERIFIED==='true',deliveryEnabled,deliveryToken})};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const stop=new AbortController();for(const s of ['SIGINT','SIGTERM'])process.once(s,()=>stop.abort());try{await supervise({signal:stop.signal,config:configuration(process.env)});}catch{console.error('Runtime configuration or supervision failed');process.exitCode=1;}}

@@ -12,7 +12,7 @@ async function stageFetch(fetcher,stage,url,opts){
  if(!response.ok)throw Error(stage+'_HTTP_'+response.status);
  try{return await response.json()}catch{throw Error(stage+'_INVALID_RESPONSE')}
 }
-export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=180000,log=console.log,reply=shopReply,signal,onHeartbeat=()=>{},onOffline=()=>{}}){
+export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=180000,log=console.log,reply=shopReply,groupReply=async()=>null,signal,onHeartbeat=()=>{},onOffline=()=>{}}){
  if(!secret)throw Error('MISSING_SECRET');
  if(!Number.isSafeInteger(durationMs)||durationMs<1000||durationMs>3600000)throw Error('INVALID_DURATION');
  const t=await stageFetch(fetcher,'TOKEN',tokenUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({appId:'1906469503',clientSecret:secret}),redirect:'error',signal:AbortSignal.timeout(12000)});
@@ -39,6 +39,20 @@ export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=1800
  else if(p.op===0&&p.t==='READY'){ready=true;clearTimeout(handshake);log('Shopping bot READY');if(!lastBeat)beat();}
  else if(p.op===11){ack=true;if(ready)Promise.resolve().then(onHeartbeat).catch(()=>{});}
  else if(p.op===7||p.op===9)finish('GATEWAY_RECONNECT_'+p.op);
+ else if(p.op===0&&['GROUP_AT_MESSAGE_CREATE','GROUP_MESSAGE_CREATE'].includes(p.t)&&ready){
+ const group=p.d?.group_openid,id=p.d?.id,content=p.d?.content;
+ if(typeof group!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(group)||typeof id!=='string'||!id||id.length>512||typeof content!=='string'||content.length>2048)return;
+ const now=Date.now();for(const [k,expiry] of seen)if(expiry<=now)seen.delete(k);
+ const key='group:'+group+':'+id;if(seen.has(key)||seen.size>=4096)return;
+ seen.set(key,now+600000);
+ replyChain=replyChain.then(async()=>{try{
+  const answer=await groupReply(content,{mentioned:p.t==='GROUP_AT_MESSAGE_CREATE'});
+  if(answer===null)return;
+  if(typeof answer!=='string'||!answer)throw Error('INVALID_GROUP_REPLY');
+  const r=await fetcher(api+'/v2/groups/'+encodeURIComponent(group)+'/messages',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify({msg_type:0,content:answer,msg_id:id,msg_seq:1}),redirect:'error',signal:AbortSignal.timeout(10000)});
+  if(r.ok){sent++;log('Passive group menu reply accepted');Promise.resolve().then(onHeartbeat).catch(()=>{});}else{failed++;log('Passive group reply HTTP '+r.status);}
+ }catch{failed++;log('Passive group reply transport failed');}});
+ }
  else if(p.op===0&&p.t==='C2C_MESSAGE_CREATE'&&ready){
  const u=p.d?.author?.user_openid,id=p.d?.id;if(typeof u!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(u)||typeof id!=='string'||!id||id.length>512 )return;
  const now=Date.now();for(const [k,expiry] of seen)if(expiry<=now)seen.delete(k);if(seen.has(id)||seen.size>=4096)return;seen.set(id,now+600000);replyChain=replyChain.then(async()=>{try{const result=await reply(p.d.content,u);const content=typeof result==='string'?result:result?.content;if(typeof content!=='string'||!content)throw Error('INVALID_REPLY');const r=await fetcher(api+'/v2/users/'+encodeURIComponent(u)+'/messages',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify({msg_type:0,content,msg_id:id,msg_seq:1}),redirect:'error',signal:AbortSignal.timeout(10000)});if(r.ok){sent++;log('Passive shopping menu reply accepted');Promise.resolve().then(onHeartbeat).catch(()=>{});if(typeof result?.afterSent==='function'){try{await result.afterSent();log('Delivery acknowledgement accepted')}catch{log('Delivery acknowledgement failed; buyer can retry same card')}}}else{failed++;log('Passive reply HTTP '+r.status);}}catch{failed++;log('Passive reply transport failed');}});

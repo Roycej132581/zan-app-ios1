@@ -7,3 +7,22 @@ await assert.rejects(run({secret:'fake',fetcher:async()=>{throw Object.assign(ne
 await assert.rejects(run({secret:'fake',fetcher:async()=>Response.json({message:'dummy rejection'},{status:401}),log:()=>{}}),/^Error: TOKEN_HTTP_401$/);
 await assert.rejects(run({secret:'fake',fetcher:async u=>u.endsWith('getAppAccessToken')?Response.json({access_token:'fake'}):Response.json({message:'dummy rejection'},{status:403}),log:()=>{}}),/^Error: DISCOVERY_HTTP_403$/);
 console.log('Connection stage and redacted network failure classification passed');
+
+import {groupMenuReply} from './bot-group.mjs';
+const publicFetch=async()=>Response.json({ok:true,items:[{id:'month',name:'月卡',cents:500,available:true}]});
+assert.match(await groupMenuReply('购买',{token:'fake',fetcher:publicFetch}),/¥5.00/);
+assert.match(await groupMenuReply('<@!123> 购买',{token:'fake',fetcher:publicFetch}),/私聊/);
+assert.equal(await groupMenuReply('大家好',{token:'fake',fetcher:publicFetch}),null);
+assert.equal(await groupMenuReply('领取卡密 test',{token:'fake',fetcher:publicFetch}),null);
+assert.match(await groupMenuReply('领取卡密 test',{mentioned:true}),/私聊/);
+class GroupSocket extends EventTarget{
+ constructor(){super();queueMicrotask(()=>this.event({op:10,d:{heartbeat_interval:5000}}));}
+ event(p){this.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(p)}))}
+ send(v){const p=JSON.parse(v);if(p.op===2)queueMicrotask(()=>{this.event({op:0,t:'READY',s:1});const m={op:0,t:'GROUP_AT_MESSAGE_CREATE',s:2,d:{id:'group-msg',group_openid:'test-group',author:{member_openid:'member'},content:'购买'}};this.event(m);this.event(m);this.event({...m,t:'GROUP_MESSAGE_CREATE'});this.event({...m,t:'GROUP_MESSAGE_CREATE',d:{...m.d,id:'normal',content:'大家好'}});this.event({...m,t:'GROUP_MESSAGE_CREATE',d:{...m.d,id:'purchase',content:'购买'}});});if(p.op===1)queueMicrotask(()=>this.event({op:11}));}
+ close(){}
+}
+let groups=0;
+const groupFetch=async(url,opts)=>{if(url.endsWith('getAppAccessToken'))return Response.json({access_token:'fake'});if(url.endsWith('/gateway/bot'))return Response.json({url:'wss://api.sgroup.qq.com/test',shards:1});groups++;assert.equal(url,'https://api.bot.qq.com/v2/groups/test-group/messages');const d=JSON.parse(opts.body);assert.match(d.content,/私聊/);assert.ok(['group-msg','purchase'].includes(d.msg_id));return Response.json({id:'fake'});};
+const groupResult=await run({secret:'fake',fetcher:groupFetch,Socket:GroupSocket,durationMs:1100,log:()=>{},groupReply:(message,ctx)=>groupMenuReply(message,{...ctx,token:'fake',fetcher:publicFetch}),reply:()=>{throw Error('group must never enter private checkout')}});
+assert.equal(groups,2);assert.equal(groupResult.sent,2);assert.equal(groupResult.failed,0);
+console.log('Group AT and authorized group message routing, deduplication and private card isolation passed');
