@@ -89,7 +89,12 @@ function reserve(db,catalog,{openid,sku,cents},key,now){
   if(!p||p.cents!==cents)fail('EXISTING_REQUEST');
   return {p,product,newOrder:false};
  }
- if(/^web_[a-f0-9]{64}$/.test(openid)&&one(db,'SELECT id FROM qq_requests WHERE buyer_key=? LIMIT 1',buyer))fail('INVITE_USED');
+ if(/^web_[a-f0-9]{64}$/.test(openid)){
+ if(one(db,'SELECT id FROM qq_requests WHERE buyer_key=? LIMIT 1',buyer))fail('INVITE_USED');
+ // Limit public web reservations, including orders awaiting confirmed provider closure.
+ const count=one(db,"SELECT COUNT(*) AS n FROM shop_orders WHERE status='pending'").n;
+ if(count>=5)fail('REQUEST_LIMIT');
+ }
  const r=submit(db,catalog,{openid,sku,method:'alipay'},key);
  const o=review(db,catalog,{id:r.id,action:'accept',checked:true});
  db.exec("INSERT INTO gateway_payments(order_id,request_id,cents,state,created) VALUES(?,?,?,'creating',?)",o.order_id,r.id,cents,now());
