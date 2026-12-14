@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync} from 'node:crypto';
+import {canonical,signFields,verifyFields,centsFromMoney,parseNotification,createPaymentClient} from './src/payment-mengbai-v2.mjs';
+const keys=()=>generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs8',format:'pem'}});
+const merchant=keys(),platform=keys();
+const now=()=>1797236363000,timestamp='1797236363';
+const pid='M_TEST_ONLY',expected={id:'test-order',tradeNo:'test-trade',cents:500};
+const signed=(fields,key=platform.privateKey)=>{const d={...fields,sign_type:'RSA'};return {...d,sign:signFields(d,key)}};
+const paid={pid,type:'alipay',out_trade_no:expected.id,trade_no:expected.tradeNo,money:'5.00',timestamp};
+const config={pid,merchantPrivateKey:merchant.privateKey,platformPublicKey:platform.publicKey,callbackUrl:'https://example.invalid/payment/notify',now};
+const response=d=>({ok:true,json:async()=>d});
+function mock({status='1',change={},payUrl='https://pay.336sc.cn/cashier/test-trade',wrongKey=false}={}){
+ let calls=0;
+ const fetcher=async(url,options)=>{
+  calls++;
+  assert.equal(options.method,'POST');
+  assert.equal(options.redirect,'error');
+  const req=Object.fromEntries(options.body);
+  assert.equal(req.pid,pid);
+  assert.ok(verifyFields(req,merchant.publicKey));
+  if(url.endsWith('/api/pay/create')){
+   assert.equal(req.money,'5.00');assert.equal(req.type,'alipay');
+   return response(signed({code:0,trade_no:expected.tradeNo,pay_type:'alipay',timestamp,pay_info:{jump:payUrl}},wrongKey?merchant.privateKey:platform.privateKey));
+  }
+  assert.ok(url.endsWith('/api/pay/query'));
+  assert.equal(req.out_trade_no,expected.id);assert.equal(req.trade_no,expected.tradeNo);
+  return response(signed({code:0,...paid,status,...change}));
+ };
+ return {fetcher,calls:()=>calls};
+}
+const order={id:expected.id,cents:500,name:'测试套餐'};
+const callback=(extra={},key=platform.privateKey)=>new URLSearchParams(signed({...paid,trade_status:'TRADE_SUCCESS',...extra},key));
+test('canonical excludes unsigned objects and signature fields',()=>{
+ assert.equal(canonical({z:'2',a:'1',sign:'x',sign_type:'RSA',empty:' ',pay_info:{}}),'a=1&z=2');
+ assert.throws(()=>canonical({name:'x&money=1'}),/AMBIGUOUS_FIELD/);
+});
+test('RSA signature fails after amount tamper or wrong key',()=>{
+ const d=signed(paid);assert.ok(verifyFields(d,platform.publicKey));assert.ok(!verifyFields({...d,money:'0.01'},platform.publicKey));assert.ok(!verifyFields(d,merchant.publicKey));
+});
+test('money parsing rejects fractional cents and invalid amounts',()=>{
+ assert.equal(centsFromMoney('5.00'),500);assert.equal(centsFromMoney('0.01'),1);
+ for(const v of ['5.001','0','-1','1e3',' 5','Infinity'])assert.throws(()=>centsFromMoney(v));
+});
+test('disabled by default; no network calls',async()=>{
+ const m=mock(),client=createPaymentClient({...config,fetcher:m.fetcher});
+ await assert.rejects(()=>client.createOrder(order),/PAYMENT_DISABLED/);assert.equal(m.calls(),0);
+});
+test('create order and verify signed query with mock provider',async()=>{
+ const m=mock(),client=createPaymentClient({...config,enabled:true,fetcher:m.fetcher});
+ assert.deepEqual(await client.createOrder(order),{...expected,payUrl:'https://pay.336sc.cn/cashier/test-trade'});
+ assert.equal(await client.queryPaid(expected),true);
+ assert.deepEqual(await client.verifyPaidNotification(callback(),expected),{...expected,provider:'mengbai-rsa-v2'});
+ assert.equal(m.calls(),3);
+});
+test('reject unsigned cashier redirect to another domain',async()=>{
+ const m=mock({payUrl:'https://evil.invalid/cashier/test'}),client=createPaymentClient({...config,enabled:true,fetcher:m.fetcher});
+ await assert.rejects(()=>client.createOrder(order),/INVALID_CASHIER_URL/);
+});
+test('reject platform responses signed with wrong key',async()=>{
+ const m=mock({wrongKey:true}),client=createPaymentClient({...config,enabled:true,fetcher:m.fetcher});
+ await assert.rejects(()=>client.createOrder(order),/INVALID_RESPONSE_SIGNATURE/);
+});
+test('reject callbacks with duplicate keys, stale timestamps, wrong merchant, wrong amount or invalid signature',async()=>{
+ const m=mock(),client=createPaymentClient({...config,enabled:true,fetcher:m.fetcher});
+ const duplicate=callback();duplicate.append('money','5.00');
+ assert.throws(()=>parseNotification(duplicate),/INVALID_NOTIFICATION/);
+ await assert.rejects(()=>client.verifyPaidNotification(callback({timestamp:'1000000000'}),expected),/INVALID_NOTIFICATION_SIGNATURE/);
+ await assert.rejects(()=>client.verifyPaidNotification(callback({pid:'other'}),expected),/ORDER_MISMATCH/);
+ await assert.rejects(()=>client.verifyPaidNotification(callback({money:'0.01'}),expected),/ORDER_MISMATCH/);
+ await assert.rejects(()=>client.verifyPaidNotification(callback({},merchant.privateKey),expected),/INVALID_NOTIFICATION_SIGNATURE/);
+ assert.equal(m.calls(),0);
+});
+test('callback alone is not proof; query must independently confirm same paid order',async()=>{
+ for(const opts of [{status:'0'},{change:{money:'4.99'}},{change:{trade_no:'another'}}]){
+  const m=mock(opts),client=createPaymentClient({...config,enabled:true,fetcher:m.fetcher});
+  await assert.rejects(()=>client.verifyPaidNotification(callback(),expected),/PAYMENT_NOT_CONFIRMED|ORDER_MISMATCH/);
+ }
+});

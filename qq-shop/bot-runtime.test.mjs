@@ -2,3 +2,8 @@ import assert from 'node:assert/strict';import {supervise,configuration,safeFail
 assert.equal(safeFailure(Error('TOKEN_DNS')),'TOKEN_DNS');assert.equal(safeFailure(Error('private raw detail')),'UNCLASSIFIED');
 
 const diagnosticLogs=[];await networkCheck({resolve:async()=>({address:'192.0.2.1'}),fetcher:async u=>{if(u.includes('api.bot.qq.com'))throw Object.assign(Error('private detail'),{name:'TimeoutError'});return new Response(null,{status:405})},log:s=>diagnosticLogs.push(s)});assert.ok(diagnosticLogs.includes('Network diagnostic QQ_API HTTPS_TIMEOUT'));assert.ok(diagnosticLogs.includes('Network diagnostic QQ_AUTH HTTPS_HTTP_405'));assert.ok(diagnosticLogs.includes('Network diagnostic SHOP_ADMIN DNS_OK'));assert.ok(diagnosticLogs.every(s=>!s.includes('private detail')&&!s.includes('192.0.2.1')));let checks=0;await supervise({config,maxCycles:2,log:()=>{},sleep:async()=>{},session:async()=>{throw Error('TOKEN_TIMEOUT')},diagnose:async()=>{checks++}});assert.equal(checks,1);console.log('Credential-free DNS/HTTPS diagnostics and one-shot execution passed');
+
+const scoped={SHOP_QQ_BOT_SECRET:'mock',SHOP_BOT_AVAILABILITY_TOKEN:'a'.repeat(64),SHOP_BOT_REQUEST_TOKEN:'b'.repeat(64),SHOP_BOT_SUPPORT_TOKEN:'c'.repeat(64),SHOP_BOT_DELIVERY_TOKEN:'d'.repeat(64),SHOP_QQ_DELIVERY_ENABLED:'true'};
+assert.match(await configuration(scoped).reply('领取卡密','test'),/尚未开放/);
+assert.match(await configuration({...scoped,SHOP_PAYMENT_VERIFIED:'true'}).reply('领取卡密','test'),/申请编号/);
+assert.match(await configuration({...scoped,SHOP_PAYMENT_VERIFIED:'true',SHOP_BOT_DELIVERY_TOKEN:'wrong'}).reply('领取卡密','test'),/尚未开放/);

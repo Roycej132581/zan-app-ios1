@@ -4,10 +4,10 @@ import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,createCipheriv} from 'node:crypto';
 import {setup,getCard,markSent} from './src/orders.mjs';
 import {initRequests,status} from './src/requests.mjs';
-import {initPayment,paymentService,paymentEnabled,gatewayOrder} from './src/payments.mjs';
+import {initPayment,paymentService,paymentEnabled,gatewayOrder,paymentPaused,setPaymentPaused,paymentConfiguration,listGatewayPayments} from './src/payments.mjs';
 const catalog={variants:[{id:'monthly',name:'月卡',cents:500},{id:'yearly',name:'年卡',cents:4500}]};
 const input={openid:'buyer-A',sku:'monthly',cents:500};
-function fixture({enabled=true,createFailure=false,proofFailure=false}={}){
+function fixture({enabled=true,createFailure=false,proofFailure=false,lookupStatus='1',lookupMismatch=false}={}){
  const raw=new DatabaseSync(':memory:');
  const db={exec(q,...v){const stmt=raw.prepare(q);if(/^SELECT/i.test(q)){const rows=stmt.all(...v);return {toArray:()=>rows};}stmt.run(...v);return {toArray:()=>[]};}};
  const transaction=fn=>{raw.exec('BEGIN IMMEDIATE');try{const x=fn();raw.exec('COMMIT');return x;}catch(e){raw.exec('ROLLBACK');throw e;}};
@@ -15,10 +15,10 @@ function fixture({enabled=true,createFailure=false,proofFailure=false}={}){
  db.exec('CREATE TABLE cards(id TEXT PRIMARY KEY,sku TEXT,cipher TEXT,created INTEGER,order_id TEXT UNIQUE)');
  for(let i=0;i<2;i++){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',key,iv),body=Buffer.concat([c.update('MOCK-CARD-'+i),c.final()]);db.exec('INSERT INTO cards VALUES(?,?,?,?,NULL)','card-'+i,'monthly',Buffer.concat([iv,c.getAuthTag(),body]).toString('base64'),i);}
  setup(db);initRequests(db);initPayment(db);
- let calls=0,verifications=0;
- const client={async createOrder(x){calls++;if(createFailure)throw Error('NETWORK');const tradeNo='trade-'+calls;return {...x,tradeNo,payUrl:'https://pay.336sc.cn/cashier/'+tradeNo};},async verifyPaidNotification(query,expected){verifications++;const p=new URLSearchParams(query);if(proofFailure||p.get('mockVerified')!=='yes')throw Error('INVALID_NOTIFICATION_SIGNATURE');return {...expected,provider:'mengbai-rsa-v2'};}};
- const svc=paymentService({db,transaction,catalog,key,client,enabled});
- return {raw,db,transaction,key,svc,calls:()=>calls,verifications:()=>verifications,close:()=>raw.close()};
+ let calls=0,verifications=0,accepting=true;
+ const client={async createOrder(x){calls++;if(createFailure)throw Error('NETWORK');const tradeNo='trade-'+calls;return {...x,tradeNo,payUrl:'https://pay.336sc.cn/cashier/'+tradeNo};},async lookupOrder(expected){return {id:expected.id,cents:lookupMismatch?1:expected.cents,tradeNo:expected.tradeNo||'recovered-trade',status:lookupStatus};},async verifyPaidNotification(query,expected){verifications++;const p=new URLSearchParams(query);if(proofFailure||p.get('mockVerified')!=='yes')throw Error('INVALID_NOTIFICATION_SIGNATURE');return {...expected,provider:'mengbai-rsa-v2'};}};
+ const svc=paymentService({db,transaction,catalog,key,client,enabled,accepting:()=>accepting});
+ return {raw,db,transaction,key,svc,pause:()=>{accepting=false},calls:()=>calls,verifications:()=>verifications,close:()=>raw.close()};
 }
 const query=x=>new URLSearchParams({out_trade_no:x.id,mockVerified:'yes'});
 test('default gates disabled; no inventory mutation or external calls',async()=>{
@@ -38,4 +38,19 @@ test('verified notification is atomic and idempotent, card remains same after re
 });
 test('unknown order and duplicate callback parameters never reach provider verification',async()=>{
  const f=fixture();try{const a=await f.svc.checkout(input);await assert.rejects(()=>f.svc.notify(query({id:'unknown'})),/ORDER_NOT_FOUND/);const q=query(a);q.append('out_trade_no',a.id);await assert.rejects(()=>f.svc.notify(q),/INVALID_NOTIFICATION/);assert.equal(f.verifications(),0);}finally{f.close();}
+});
+
+test('admin controls default paused, cannot resume without verified configuration, never expose secrets',()=>{
+ const f=fixture();try{assert.equal(paymentPaused(f.db),true);assert.equal(paymentConfiguration({},f.db).accepting,false);assert.throws(()=>setPaymentPaused(f.db,{}, {paused:false,checked:true}),/PAYMENT_NOT_VERIFIED/);assert.equal(setPaymentPaused(f.db,{}, {paused:true,checked:true}).paused,true);assert.ok(!JSON.stringify(paymentConfiguration({SHOP_PAYMENT_PRIVATE_KEY:'private-secret'},f.db)).includes('private-secret'));}finally{f.close();}
+});
+test('pause new checkout without blocking settlement of existing orders',async()=>{
+ const f=fixture();try{const a=await f.svc.checkout(input);f.pause();await assert.rejects(()=>f.svc.checkout({...input,openid:'buyer-B'}),/PAYMENT_PAUSED/);assert.equal((await f.svc.notify(query(a))).status,'paid');assert.equal(f.calls(),1);}finally{f.close();}
+});
+test('reconcile ambiguous failed order via verified query, repeat does not allocate new card',async()=>{
+ const f=fixture({createFailure:true});try{const a=await f.svc.checkout(input);assert.equal(a.state,'review');assert.equal((await f.svc.reconcile(a.id)).orderStatus,'paid');assert.equal((await f.svc.reconcile(a.id)).orderStatus,'paid');assert.equal(gatewayOrder(f.db,a.id).trade_no,'recovered-trade');assert.equal(f.calls(),1);assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);assert.ok(listGatewayPayments(f.db).every(x=>!('pay_url'in x)&&!('cipher'in x)));}finally{f.close();}
+});
+test('unpaid or mismatched lookup never releases inventory or marks paid',async()=>{
+ for(const opts of [{lookupStatus:'0'},{lookupMismatch:true}]){
+ const f=fixture({createFailure:true,...opts});try{const a=await f.svc.checkout(input);if(opts.lookupMismatch)await assert.rejects(()=>f.svc.reconcile(a.id),/ORDER_MISMATCH/);else assert.equal((await f.svc.reconcile(a.id)).orderStatus,'pending');assert.throws(()=>getCard(f.db,{id:a.id},f.key),/NOT_PAID/);assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);}finally{f.close();}
+ }
 });
