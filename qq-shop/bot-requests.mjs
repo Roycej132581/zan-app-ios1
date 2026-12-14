@@ -15,13 +15,13 @@ function remember(id,items){
  menus.set(id,{items,until:Date.now()+ttl,selected:null});
 }
 const paymentHint='支持微信、支付宝、QQ钱包。当前仅登记申请，请勿付款。';
-function selection(item){return '已选择：'+item.name+' · ¥'+(item.cents/100).toFixed(2)+'\n请回复付款方式：支付宝 / 微信 / QQ钱包。\n'+paymentHint;}
+function selection(item,paymentEnabled=false){return '已选择：'+item.name+' · ¥'+(item.cents/100).toFixed(2)+'\n请回复付款方式：支付宝 / 微信 / QQ钱包。\n'+ (paymentEnabled?'支付宝支持在线付款，其他方式暂仅登记申请。':paymentHint);}
 function pick(m,value){
  if(!m)return null;
  if(/^[1-9][0-9]{0,2}$/.test(value))return m.items[Number(value)-1]||null;
  const matches=m.items.filter(x=>x.name===value||x.id===skus[value]);return matches.length===1?matches[0]:null;
 }
-export async function customerReply(message,openid,{availabilityToken,requestToken,deliveryToken,deliveryEnabled=false,supportToken,fetcher=fetch}={}){
+export async function customerReply(message,openid,{availabilityToken,requestToken,deliveryToken,deliveryEnabled=false,paymentEnabled=false,supportToken,fetcher=fetch}={}){
  const t=String(message||'').trim();
  const support=await supportReply(t,openid,{supportToken,fetcher});if(support!==null)return support;
  const claim=await deliveryReply(t,openid,{deliveryToken,fetcher,enabled:deliveryEnabled});if(claim!==null)return claim;
@@ -54,7 +54,7 @@ export async function customerReply(message,openid,{availabilityToken,requestTok
    m.selected=null;
    if(!selected)return '未找到该商品编号，请回复“商品”刷新。';
    if(!selected.available)return '该商品暂时缺货，请选择其他商品。';
-   m.selected=selected;return selection(selected);
+   m.selected=selected;return selection(selected,paymentEnabled);
   }
   return inventoryReply(t,inv);
  }
@@ -65,6 +65,18 @@ export async function customerReply(message,openid,{availabilityToken,requestTok
    if(!current||current.name!==selected.name||current.cents!==selected.cents){menus.delete(openid);return '商品信息已更新，请重新选择。\n'+await refresh();}
    if(!current.available)return '该商品暂时缺货，未创建申请，请勿付款。';
   }catch{return '暂时无法核实商品，请稍后重新选择。';}
+ }
+ if(!isStatus&&method==='支付宝'&&paymentEnabled){
+  if(!selected)return '请先刷新商品列表，确认价格后再购买。';
+  try{
+   const r=await fetcher('https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/checkout',{method:'POST',headers:{Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify({openid,sku,cents:selected.cents}),redirect:'error',signal:AbortSignal.timeout(15000)});
+   const d=await r.json();
+   if(!r.ok||!d.ok){if(d.error==='NO_STOCK')return '该商品暂时缺货。';if(d.error==='PRICE_CHANGED')return '商品价格已变更，请重新选择。';if(d.error==='EXISTING_REQUEST')return '已有未完成订单，请先查询我的订单或联系客服。';return '在线付款暂不可用，请勿付款。';}
+   if(d.state!=='pending'||!d.payUrl||d.cents!==selected.cents)return '订单正在核对中，请勿重复付款。请联系客服。';
+   const u=new URL(d.payUrl);if(u.origin!=='https://pay.336sc.cn'||u.username||u.password||u.hash||u.search||!/^\/cashier\/[A-Za-z0-9_-]{1,64}$/.test(u.pathname))return '付款链接异常，请联系客服。';
+   if(m)m.selected=null;
+   return '支付宝付款订单：\n'+selected.name+' · ¥'+(d.cents/100).toFixed(2)+'\n订单编号：'+d.requestId+'\n付款链接：'+u.href+'\n到账后请发送“我的订单”查询。当前自动发卡尚未开放。';
+  }catch{return '付款订单暂时无法确认，请勿重复付款，联系客服核对。';}
  }
  try{
   const r=await fetcher('https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/'+(isStatus?'status':'request'),{method:'POST',headers:{Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify(isStatus?{openid}:{openid,sku,method:methods[method]}),redirect:'error',signal:AbortSignal.timeout(5000)});
