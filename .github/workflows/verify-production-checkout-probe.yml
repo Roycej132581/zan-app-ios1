@@ -8,9 +8,9 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 8
     steps:
-      - name: Verify one isolated unpaid order while public checkout remains paused
+      - name: Verify all catalog prices with isolated unpaid orders while public checkout remains paused
         env:
           SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
         run: |
@@ -24,15 +24,23 @@ jobs:
           }
           const before=await call('payment-config');
           if(!before.paused||before.accepting||!before.releaseEvidence?.settlementEvidence)throw Error('PROBE_NOT_ALLOWED');
-          const prev=(await call('payment-probe')).probe;
-          const p=prev||(await call('payment-probe-create',{checked:true,cents:500})).probe;
-          const summary=x=>({state:x.state,linkVerified:x.linkVerified,queryVerified:x.queryVerified,error:x.error||null});
-          console.log('PROBE_CREATE='+JSON.stringify(summary(p)));
-          if(p.state==='pending'||p.state==='review'){
-            const q=(await call('payment-probe-query',{id:p.id})).probe;
-            console.log('PROBE_QUERY='+JSON.stringify(summary(q)));
+          const rows=(await call('payment-probe')).probes;
+          if(!Array.isArray(rows)||rows.length!==4||rows.map(x=>x.cents).sort((a,b)=>a-b).join(',')!=='500,1200,2200,4500')throw Error('CATALOG_MISMATCH');
+          let all=true;
+          for(const row of rows){
+            const cfg=await call('payment-config');
+            if(!cfg.paused||cfg.accepting)throw Error('CHECKOUT_NOT_PAUSED');
+            const p=row.probe||(await call('payment-probe-create',{checked:true,sku:row.sku,cents:row.cents})).probe;
+            const summary=x=>({sku:x.sku,cents:x.cents,state:x.state,linkVerified:x.linkVerified,queryVerified:x.queryVerified,error:x.error||null});
+            console.log('CATALOG_CREATE='+JSON.stringify(summary(p)));
+            let q=p;
+            if(p.state==='pending'||p.state==='review')q=(await call('payment-probe-query',{id:p.id})).probe;
+            console.log('CATALOG_QUERY='+JSON.stringify(summary(q)));
+            if(q.sku!==row.sku||q.cents!==row.cents||q.state!=='pending'||!q.linkVerified||!q.queryVerified||q.error)all=false;
           }
+          console.log('ALL_CATALOG_AMOUNTS_VERIFIED='+all);
           const after=await call('payment-config');
           if(!after.paused||after.accepting)throw Error('CHECKOUT_NOT_PAUSED');
           console.log('PUBLIC_CHECKOUT_PAUSED_NO_PAYMENT_INITIATED');
+          if(!all)throw Error('CATALOG_VERIFICATION_INCOMPLETE');
           JS
