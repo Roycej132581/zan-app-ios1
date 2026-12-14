@@ -27,3 +27,13 @@ const groupFetch=async(url,opts)=>{if(url.endsWith('getAppAccessToken'))return R
 const groupResult=await run({secret:'fake',fetcher:groupFetch,Socket:GroupSocket,durationMs:1100,log:()=>{},groupReply:(message,ctx)=>groupMenuReply(message,{...ctx,token:'fake',fetcher:publicFetch}),reply:()=>{throw Error('group must never enter private checkout')}});
 assert.equal(groups,2);assert.equal(groupResult.sent,2);assert.equal(groupResult.failed,0);
 console.log('Group AT and authorized group message routing, deduplication and private card isolation passed');
+
+const webFetch=async()=>Response.json({ok:true,items:[{id:'qq-level-month',name:'月卡',cents:500,available:true},{id:'qq-level-year',name:'年卡',cents:4500,available:false}]});
+const webOptions={webEnabled:true,token:'fake',fetcher:webFetch};
+assert.match(await groupMenuReply('购买',webOptions),/\/shop\/start/);
+assert.match(await groupMenuReply('<@!123> 购买 1',webOptions),/\/shop\/start\?sku=qq-level-month/);
+assert.match(await groupMenuReply('购买 2',webOptions),/缺货/);
+assert.match(await groupMenuReply('购买 3',webOptions),/无效/);
+assert.doesNotMatch(await groupMenuReply('提取卡密 SUPER-SECRET',webOptions),/SUPER-SECRET/);
+assert.match(await groupMenuReply('提取卡密',webOptions),/订单提取ID/);
+console.log('Public group menu and private pickup link routing passed');
