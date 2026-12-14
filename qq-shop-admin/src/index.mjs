@@ -6,7 +6,7 @@ import {setup,listOrders,createOrder,confirmOrder,cancelOrder,getCard,markSent} 
 import {initRequests,status,submit,listRequests,archiveRequests,beginBuyerCancellation,saveBuyerContact,adminBuyerContact,review,claim,delivered} from './requests.mjs';
 import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './support.mjs';
 import {initMonitor,record,overview} from './monitor.mjs';
-import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,paymentService,liveTestStatus,setLiveTest} from './payments.mjs';
+import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,paymentService,liveTestStatus,setLiveTest,liveDeliveryEvidence} from './payments.mjs';
 import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck,pilotReleaseEvidence,releaseBlocker} from './payment-pilot.mjs';
 import {probeStatus,probeList,probeOwns,probeCreate,probeQuery,probeNotify,catalogReleaseEvidence} from './payment-probe.mjs';
 import {callbackParams,reconcileBatch,serialQueue,reconcileOwned,markExpiredPaymentRequests} from './payment-recovery.mjs';
@@ -74,7 +74,7 @@ export class Inventory extends DurableObject {
  }
  if(p==='/payment-config'&&req.method==='GET'){
  const config=paymentConfiguration(this.env,this.sql),catalogEvidence=await catalogReleaseEvidence(this.ctx.storage,catalog);
- return out({ok:true,...config,accepting:config.accepting&&catalogEvidence.ready,catalogEvidence,releaseEvidence:pilotReleaseEvidence(await pilotStatus(this.ctx.storage))});
+ return out({ok:true,...config,accepting:config.accepting&&catalogEvidence.ready,catalogEvidence,liveDeliveryEvidence:liveDeliveryEvidence(this.sql),releaseEvidence:pilotReleaseEvidence(await pilotStatus(this.ctx.storage))});
  }
  if(p==='/payment-live-test'&&req.method==='GET')return out({ok:true,test:liveTestStatus(this.sql)});
  if(p==='/payment-live-test'&&req.method==='POST'){
@@ -91,6 +91,8 @@ export class Inventory extends DurableObject {
  const test=liveTestStatus(this.sql);if(test?.active||test?.order_id&&test.orderStatus==='pending')return out({error:'LIVE_TEST_IN_PROGRESS'},409);
  const error=releaseBlocker(evidence,config,bot,d)||(!(await catalogReleaseEvidence(this.ctx.storage,catalog)).ready?'CATALOG_VERIFICATION_REQUIRED':null);
  if(error)return out({error},409);
+ if(!liveDeliveryEvidence(this.sql).ready)return out({error:'LIVE_DELIVERY_REQUIRED'},409);
+ if(d.acceptManualClosure!==true)return out({error:'MANUAL_CLOSURE_ACK_REQUIRED'},409);
  }return out({ok:true,...this.ctx.storage.transactionSync(()=>setPaymentPaused(this.sql,this.env,d))});}catch{return out({error:'PAYMENT_CONTROL_REJECTED'},400);}
  }
  if((p==='/buyer-checkout'&&req.method==='POST')||(p==='/payment-notify'&&req.method==='GET')||(['/payment-reconcile','/payment-cancel-request','/payment-finalize-unpaid'].includes(p)&&req.method==='POST')){

@@ -50,6 +50,13 @@ export function liveTestStatus(db,now=Date.now()){
  const o=r.order_id?one(db,'SELECT status FROM shop_orders WHERE id=?',r.order_id):null;
  return {...r,active:!r.order_id&&r.expires>now,orderStatus:o?.status||null};
 }
+// Release evidence comes from the actual authorized order, not the existence of a test slot.
+export function liveDeliveryEvidence(db){
+ const row=one(db,"SELECT t.cents AS expected,g.cents AS gateway_cents,g.state,g.trade_no,g.paid_at,o.cents AS order_cents,o.status,(SELECT COUNT(*) FROM cards c WHERE c.order_id=o.id AND c.sku=o.sku) AS assigned FROM payment_live_test t JOIN gateway_payments g ON g.order_id=t.order_id JOIN shop_orders o ON o.id=t.order_id WHERE t.id=1 AND o.sku=t.sku");
+ const paid=!!(row&&row.state==='paid'&&row.trade_no&&row.paid_at&&row.expected===row.gateway_cents&&row.expected===row.order_cents);
+ const delivered=!!(paid&&row.status==='delivered'&&row.assigned===1);
+ return {paid,delivered,ready:delivered};
+}
 export function setLiveTest(db,catalog,data,now=Date.now()){
  if(data?.checked!==true||!paymentPaused(db))fail('INVALID_STATUS');
  const prior=one(db,'SELECT * FROM payment_live_test WHERE id=1');

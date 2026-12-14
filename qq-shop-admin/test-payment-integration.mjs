@@ -324,3 +324,19 @@ test('paused public checkout permits only designated buyer and one exact real te
   t+=10*60000;await assert.rejects(()=>service.checkout(data),/PAYMENT_PAUSED/);
  }finally{f.close()}
 });
+
+import {liveDeliveryEvidence} from './src/payments.mjs';
+test('real delivery release evidence requires paid matching order and exactly one assigned card',async()=>{
+ const f=fixture();try{
+  assert.equal(liveDeliveryEvidence(f.db).ready,false);
+  const a=await f.svc.checkout(input);
+  f.db.exec('INSERT INTO payment_live_test(id,buyer_key,request_id,sku,cents,expires,order_id) VALUES(1,?,?,?,?,?,?)','test',a.requestId,input.sku,input.cents,Date.now()+600000,a.id);
+  assert.equal(liveDeliveryEvidence(f.db).ready,false);
+  await f.svc.notify(query(a));
+  assert.deepEqual(liveDeliveryEvidence(f.db),{paid:true,delivered:false,ready:false});
+  delivered(f.db,{id:a.requestId,openid:input.openid},f.key);
+  assert.deepEqual(liveDeliveryEvidence(f.db),{paid:true,delivered:true,ready:true});
+  f.db.exec('UPDATE payment_live_test SET cents=1 WHERE id=1');
+  assert.equal(liveDeliveryEvidence(f.db).ready,false);
+ }finally{f.close()}
+});
