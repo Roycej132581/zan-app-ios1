@@ -2,7 +2,7 @@ name: Test shopping bot passive reply session
 on:
   push:
     branches: [niuniu-qq-shop]
-    paths: ['qq-shop/bot-session.mjs','qq-shop/bot-session.test.mjs','.github/workflows/test-shopping-session.yml']
+    paths: ['qq-shop/bot-support.mjs','qq-shop/bot-support.test.mjs','qq-shop/bot-requests.mjs','qq-shop/bot-session.mjs','qq-shop/bot-session.test.mjs','.github/workflows/test-shopping-session.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,6 +23,7 @@ jobs:
       - run: node qq-shop/bot-session.test.mjs
       - run: node qq-shop/bot-requests.test.mjs
       - run: node qq-shop/bot-delivery.test.mjs
+      - run: node qq-shop/bot-support.test.mjs
       - name: Short live passive reply test (no payment, no card access)
         env:
           SHOP_QQ_BOT_SECRET: ${{ secrets.SHOP_QQ_BOT_SECRET }}
@@ -34,8 +35,8 @@ jobs:
           import {customerReply} from './qq-shop/bot-requests.mjs';
           if(!process.env.SHOP_ADMIN_TOKEN)throw Error('Missing scoped token source');
           const derive=s=>createHmac('sha256',process.env.SHOP_ADMIN_TOKEN).update(s).digest('hex');
-          const availabilityToken=derive('niuniu-shop-bot-availability-v1'),requestToken=derive('niuniu-shop-bot-requests-v1');
-          const r=await run({secret:process.env.SHOP_QQ_BOT_SECRET,durationMs:150000,reply:(message,openid)=>customerReply(message,openid,{availabilityToken,requestToken})});
+          const availabilityToken=derive('niuniu-shop-bot-availability-v1'),requestToken=derive('niuniu-shop-bot-requests-v1'),supportToken=derive('niuniu-shop-support-v1');
+          const r=await run({secret:process.env.SHOP_QQ_BOT_SECRET,durationMs:150000,reply:(message,openid)=>customerReply(message,openid,{availabilityToken,requestToken,supportToken})});
           console.log('Live session result:',JSON.stringify(r));
           if(!r.ready||r.failed)process.exit(1);
           JS
