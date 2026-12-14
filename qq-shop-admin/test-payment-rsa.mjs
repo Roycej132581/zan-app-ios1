@@ -126,3 +126,17 @@ test('lookup using merchant reference alone is supported without inventing a gat
  const client=createPaymentClient({...config,enabled:true,fetcher:async(url,opts)=>{assert.ok(url.endsWith('/api/pay/query'));const p=Object.fromEntries(new URLSearchParams(opts.body));assert.equal(p.out_trade_no,expected.id);assert.equal(p.trade_no,undefined);return response(signed({code:0,...paid,status:'1'}));}});
  assert.deepEqual(await client.lookupOrder({id:expected.id,cents:expected.cents}),{...expected,status:'1'});
 });
+
+test('upstream Alipay receipt is opt-in, signed, top-level and paid only',async()=>{
+ const receipt='2026121422000000000000000001';
+ const m=mock({change:{api_trade_no:receipt}});
+ assert.equal((await createPaymentClient({...config,enabled:true,fetcher:m.fetcher}).lookupOrder(expected)).alipayTradeNo,undefined);
+ const c=createPaymentClient({...config,enabled:true,upstreamTradeField:'api_trade_no',fetcher:m.fetcher});
+ assert.equal((await c.lookupOrder(expected)).alipayTradeNo,receipt);
+ for(const opts of [{status:'0',change:{api_trade_no:receipt}},{change:{api_trade_no:{value:receipt}}},{change:{api_trade_no:1234567890123456}}]){
+  const x=createPaymentClient({...config,enabled:true,upstreamTradeField:'api_trade_no',fetcher:mock(opts).fetcher});
+  assert.equal((await x.lookupOrder(expected)).alipayTradeNo,undefined);
+ }
+ const tampered=createPaymentClient({...config,enabled:true,upstreamTradeField:'api_trade_no',fetcher:async()=>response({...signed({code:0,...paid,status:'1',api_trade_no:receipt}),api_trade_no:'2026121422000000000000000002'})});
+ await assert.rejects(()=>tampered.lookupOrder(expected),/INVALID_RESPONSE_SIGNATURE/);
+});
