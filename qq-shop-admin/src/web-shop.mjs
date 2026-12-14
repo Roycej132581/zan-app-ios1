@@ -14,6 +14,15 @@ export async function publicInvite(challenge,e,hostname,{fetcher=fetch,now=Date.
  const id=createHmac('sha256',Buffer.from(e.SHOP_WEB_INVITE_KEY,'hex')).update('web-public-v1:'+challenge).digest('hex'),p=id+'.'+now;
  return p+'.'+sign(p,e);
 }
+const receiptCookie='__Secure-niuniu-receipt';
+function readReceiptCookie(req){
+ const matches=(req.headers.get('Cookie')||'').split(';').map(x=>x.trim()).filter(x=>x.startsWith(receiptCookie+'='));
+ return matches.length===1?matches[0].slice(receiptCookie.length+1):'';
+}
+function receiptCookieValue(token,now){
+ const age=now-Number(token.split('.')[1]),seconds=Math.floor((30*86400000-age)/1000);
+ return receiptCookie+'='+token+'; Path=/shop/api; Max-Age='+Math.max(0,seconds)+'; Secure; HttpOnly; SameSite=Strict';
+}
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v);
 export async function webRoute(req,e,{stub,html,headers={},adminAuthorized=false,now=Date.now(),startHtml='',fetcher=fetch}){
  const url=new URL(req.url),p=url.pathname,h={...headers,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'};
@@ -36,7 +45,9 @@ export async function webRoute(req,e,{stub,html,headers={},adminAuthorized=false
  if(p==='/api/web-invite'){if(!adminAuthorized||typeof e.SHOP_ADMIN_TOKEN!=='string'||e.SHOP_ADMIN_TOKEN.length<32)return out({error:'UNAUTHORIZED'},401);if(!enabled(e))return out({error:'WEB_DISABLED'},503);return out({ok:true,link:url.origin+'/shop#invite='+issueInvite(e,now)})}
  const paths={'/shop/api/checkout':'/web-checkout','/shop/api/status':'/buyer-status','/shop/api/cancel':'/buyer-cancel','/shop/api/receipt-claim':'/buyer-receipt-claim','/shop/api/claim':'/buyer-claim','/shop/api/delivered':'/buyer-delivered'};
  if(!Object.hasOwn(paths,p))return out({error:'NOT_FOUND'},404);
- const auth=req.headers.get('Authorization')||'',i=auth.startsWith('Bearer ')?verifyInvite(auth.slice(7),e,now):null;
+ const auth=req.headers.get('Authorization')||'',receiptRoute=p==='/shop/api/receipt-claim'||p==='/shop/api/delivered';
+ const token=auth.startsWith('Bearer ')?auth.slice(7):(!auth&&receiptRoute?readReceiptCookie(req):'');
+ const i=verifyInvite(token,e,now);
  if(!i)return out({error:'UNAUTHORIZED'},401);
  if(p.endsWith('/checkout')&&(!i.canBuy||!enabled(e)))return out({error:'WEB_DISABLED_OR_EXPIRED'},403);
  try{
@@ -50,6 +61,10 @@ export async function webRoute(req,e,{stub,html,headers={},adminAuthorized=false
  const r=await stub.fetch(new Request('https://internal'+paths[p],{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})),v=await r.json();
  if(!r.ok)return out({error:typeof v.error==='string'&&/^[A-Z_]{1,60}$/.test(v.error)?v.error:'REQUEST_FAILED'},r.status);
  if(p.endsWith('/checkout')&&v.payUrl){const u=new URL(v.payUrl);if(u.origin!=='https://pay.336sc.cn'||u.username||u.password||u.hash||u.search||!/^\/cashier\/[A-Za-z0-9_-]{1,64}$/.test(u.pathname))return out({error:'INVALID_CASHIER_URL'},502)}
+ // Save only an already authenticated order owner in a protected browser cookie.
+ if(p==='/shop/api/checkout'&&v.ok&&uuid(v.requestId)&&['pending','review','creating','paid'].includes(v.state)){
+  return Response.json(v,{headers:{...h,'Set-Cookie':receiptCookieValue(token,now)}});
+ }
  return out(v);
  }catch{return out({error:'REQUEST_FAILED'},400)}
 }
