@@ -37,6 +37,10 @@ jobs:
             if(p.error)console.log(label+'_ERROR='+(/^[A-Z_]{1,50}$/.test(p.error)?p.error:'UNKNOWN'));
           }
           const {pilot}=await api('payment-pilot');report(pilot,'BEFORE');
+          console.log('SCHEDULED_PILOT_VERIFIED='+Boolean(pilot?.scheduledCheck?.verified));
+          console.log('SCHEDULED_PILOT_ATTEMPTS='+Number(pilot?.scheduledCheck?.attempts||0));
+          if(pilot?.scheduledCheck?.error)console.log('SCHEDULED_PILOT_ERROR='+(/^[A-Z_]{1,50}$/.test(pilot.scheduledCheck.error)?pilot.scheduledCheck.error:'UNKNOWN'));
+          if(Number.isFinite(bot?.updated))console.log('HEARTBEAT_AGE_SECONDS='+Math.max(0,Math.floor((Date.now()-bot.updated)/1000)));
           if(pilot){try{report((await api('payment-pilot-query',{id:pilot.id})).pilot,'AFTER')}catch(e){console.log('QUERY_FAILED '+e.message)}}
           try{const d=await api('payment-diagnostic',{checked:true});console.log('MERCHANT_RSA_VERIFIED='+Boolean(d.signed&&d.merchantMatched))}catch(e){console.log('MERCHANT_CHECK_FAILED '+e.message)}
           for(const method of ['GET','POST']){
