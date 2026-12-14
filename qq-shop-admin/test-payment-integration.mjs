@@ -366,3 +366,21 @@ test('web retrieval identity cannot create another order after payment and canno
  await assert.rejects(()=>f.svc.checkout({...input,openid}),/INVITE_USED/);assert.equal(f.calls(),1);
  }finally{f.close()}
 });
+
+import {initReceipt,receiptClaim,receiptConfigured} from './src/receipt-claim.mjs';
+test('receipt claim requires owned settled order and signed upstream receipt, repeat returns same card',async()=>{
+ const f=fixture(),openid='web_'+'a'.repeat(64),other='web_'+'b'.repeat(64),receipt='2026121422000000000000000001';
+ try{initReceipt(f.db);let checked=0,t=Date.now();const a=await f.svc.checkout({...input,openid});
+ const client={lookupOrder:async expected=>{checked++;return {...expected,status:'1',alipayTradeNo:receipt}}};
+ const get=(x={})=>receiptClaim({db:f.db,transaction:f.transaction,key:f.key,client,openid,receipt,now:()=>t,...x});
+ await assert.rejects(()=>get(),/RECEIPT_NOT_READY/);assert.equal(checked,0);
+ await f.svc.notify(query(a));await assert.rejects(()=>get({openid:other}),/RECEIPT_NOT_READY/);assert.equal(checked,0);
+ await assert.rejects(()=>get({receipt:'2026121422000000000000000002'}),/RECEIPT_MISMATCH/);
+ await assert.rejects(()=>get(),/RECEIPT_RATE_LIMIT/);t+=10001;
+ assert.equal((await get()).card,'MOCK-CARD-0');t+=10001;
+ await assert.rejects(()=>get({client:{lookupOrder:async x=>({...x,status:'1'})}}),/RECEIPT_FIELD_UNAVAILABLE/);t+=10001;
+ assert.equal((await get()).card,'MOCK-CARD-0');assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
+ assert.equal(receiptConfigured({SHOP_ALIPAY_RECEIPT_FIELD:'api_trade_no'}),false);
+ assert.equal(receiptConfigured({SHOP_ALIPAY_RECEIPT_FIELD:'api_trade_no',SHOP_ALIPAY_RECEIPT_VERIFIED:'true'}),true);
+ }finally{f.close()}
+});
