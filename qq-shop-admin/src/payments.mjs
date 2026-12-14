@@ -1,6 +1,7 @@
 // Payment orchestration, only callable after both deployment and merchant configuration gates.
 import {createHmac} from 'node:crypto';
 import {createPaymentClient,parseNotification} from './payment-mengbai-v2.mjs';
+import {createWechatV1Client,wechatV1Configured} from './payment-mengbai-v1.mjs';
 import {submit,review} from './requests.mjs';
 import {confirmOrder,cancelOrder} from './orders.mjs';
 import {PAYMENT_WINDOW_MS} from './payment-recovery.mjs';
@@ -79,12 +80,12 @@ function testPermit(db,data,key,now){
  if(r.order_id&&!['creating','review','pending'].includes(gatewayOrder(db,r.order_id)?.state))return null;
  return r;
 }
-function reserve(db,catalog,{openid,sku,cents},key,now){
+function reserve(db,catalog,{openid,sku,cents,method},key,now){
  const buyer=buyerKey(openid,key),product=catalog.variants.find(v=>v.id===sku);
  if(!product||!Number.isSafeInteger(cents)||cents!==product.cents)fail('PRICE_CHANGED');
  const existing=active(db,buyer);
  if(existing){
-  if(existing.sku!==sku||existing.method!=='alipay'||!existing.order_id)fail('EXISTING_REQUEST');
+  if(existing.sku!==sku||existing.method!==method||!existing.order_id)fail('EXISTING_REQUEST');
   const p=gatewayOrder(db,existing.order_id);
   if(!p||p.cents!==cents)fail('EXISTING_REQUEST');
   return {p,product,newOrder:false};
@@ -95,7 +96,7 @@ function reserve(db,catalog,{openid,sku,cents},key,now){
  const count=one(db,"SELECT COUNT(*) AS n FROM shop_orders WHERE status='pending'").n;
  if(count>=5)fail('REQUEST_LIMIT');
  }
- const r=submit(db,catalog,{openid,sku,method:'alipay'},key);
+ const r=submit(db,catalog,{openid,sku,method},key,{allowWechat:method==='wechat'});
  const o=review(db,catalog,{id:r.id,action:'accept',checked:true});
  db.exec("INSERT INTO gateway_payments(order_id,request_id,cents,state,created) VALUES(?,?,?,'creating',?)",o.order_id,r.id,cents,now());
  return {p:gatewayOrder(db,o.order_id),product,newOrder:true};
@@ -108,8 +109,18 @@ export function clientFor(env,{diagnostic=false,pilot=false}={}){
  if(diagnostic&&(!env.SHOP_PAYMENT_PID||!env.SHOP_PAYMENT_PRIVATE_KEY||!env.SHOP_PAYMENT_PLATFORM_KEY))fail('NOT_CONFIGURED');
  return createPaymentClient({pid:env.SHOP_PAYMENT_PID,merchantPrivateKey:env.SHOP_PAYMENT_PRIVATE_KEY,platformPublicKey:env.SHOP_PAYMENT_PLATFORM_KEY,callbackUrl:'https://niuniu-qq-shop-admin.roycej132.workers.dev/pay/mengbai/'+(pilot?'pilot-notify':'notify'),upstreamTradeField:env.SHOP_ALIPAY_RECEIPT_FIELD,enabled:true});
 }
-export function paymentService({db,transaction,catalog,key,client,enabled=false,accepting=()=>true,allowLiveTest=false,now=Date.now}){
+export function wechatClientFor(env){
+ if(!wechatV1Configured(env))return null;
+ return createWechatV1Client({pid:env.SHOP_WECHAT_V1_PID,key:env.SHOP_WECHAT_V1_KEY,callbackUrl:env.SHOP_WECHAT_V1_CALLBACK_URL});
+}
+export function paymentService({db,transaction,catalog,key,client,wechatClient=null,allowWechat=false,enabled=false,accepting=()=>true,allowLiveTest=false,now=Date.now}){
  function gate(){if(!enabled)fail('PAYMENT_DISABLED');}
+ const methodFor=id=>one(db,'SELECT method FROM shop_orders WHERE id=?',id)?.method;
+ function channel(method){
+  if(method==='alipay')return {api:client,provider:'mengbai-rsa-v2'};
+  if(method==='wechat'&&wechatClient)return {api:wechatClient,provider:'mengbai-md5-v1'};
+  return fail('PAYMENT_DISABLED');
+ }
  function currentCheckout(p){
   if(['creating','review','pending'].includes(p.state)&&now()-p.created>=PAYMENT_WINDOW_MS)db.exec('INSERT OR IGNORE INTO payment_cancel_requests(order_id,requested) VALUES(?,?)',p.order_id,now());
   if(one(db,'SELECT order_id FROM payment_cancel_requests WHERE order_id=?',p.order_id))return {...checkoutView({...p,pay_url:null}),state:'review'};
@@ -117,6 +128,10 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
  }
  async function checkout(data){
   gate();
+  const method=data?.method===undefined?'alipay':data.method;
+  if(method!=='alipay'&&method!=='wechat')fail('INVALID_INPUT');
+  if(method==='wechat'&&(!allowWechat||!wechatClient))fail('PAYMENT_DISABLED');
+  data={...data,method};
   const {p,product,newOrder}=transaction(()=>{
    if(accepting())return reserve(db,catalog,data,key,now);
    const permit=allowLiveTest?testPermit(db,data,key,now()):null;
@@ -135,7 +150,7 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
   // Only the transaction winner can initiate the external order. Ambiguous failures never release inventory
   // or trigger a second creation. Operator must reconcile with the gateway before retry/cancel.
   try{
-   const x=await client.createOrder({id:p.order_id,cents:p.cents,name:product.name});
+   const x=await channel(method).api.createOrder({id:p.order_id,cents:p.cents,name:product.name});
    if(x.id!==p.order_id||x.cents!==p.cents||typeof x.tradeNo!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(x.tradeNo))fail('ORDER_MISMATCH');
    const u=new URL(x.payUrl);
    if(u.origin!=='https://pay.336sc.cn'||u.username||u.password||u.search||u.hash||u.pathname!=='/cashier/'+encodeURIComponent(x.tradeNo))fail('INVALID_CASHIER_URL');
@@ -160,11 +175,12 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
   if(!p||!['creating','review','pending','paid'].includes(p.state))fail('ORDER_NOT_FOUND');
   const tradeNo=p.trade_no||d.trade_no;
   if(typeof tradeNo!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(tradeNo))fail('INVALID_ORDER_ID');
-  const proof=await client.verifyPaidNotification(query,{id:p.order_id,tradeNo,cents:p.cents});
+  const method=methodFor(p.order_id),{api,provider}=channel(method);
+  const proof=await api.verifyPaidNotification(query,{id:p.order_id,tradeNo,cents:p.cents});
   return transaction(()=>{
    const current=gatewayOrder(db,p.order_id);
-   if(!current||!['creating','review','pending','paid'].includes(current.state)||proof.provider!=='mengbai-rsa-v2'||proof.id!==current.order_id||proof.tradeNo!==tradeNo||(current.trade_no&&current.trade_no!==tradeNo)||proof.cents!==current.cents)fail('ORDER_MISMATCH');
-   const result=confirmOrder(db,{id:current.order_id,method:'alipay',cents:current.cents,receipt:'mengbai:'+tradeNo,checked:true});
+   if(!current||!['creating','review','pending','paid'].includes(current.state)||proof.provider!==provider||proof.id!==current.order_id||proof.tradeNo!==tradeNo||(current.trade_no&&current.trade_no!==tradeNo)||proof.cents!==current.cents)fail('ORDER_MISMATCH');
+   const result=confirmOrder(db,{id:current.order_id,method,cents:current.cents,receipt:'mengbai:'+tradeNo,checked:true});
    db.exec("UPDATE gateway_payments SET trade_no=?,state='paid',paid_at=COALESCE(paid_at,?) WHERE order_id=?",tradeNo,now(),current.order_id);
    return result;
   });
@@ -175,14 +191,15 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
   const before=gatewayOrder(db,id);
   if(!before||!['creating','review','pending','paid'].includes(before.state))fail('ORDER_NOT_FOUND');
   // Only a signed gateway query may recover a missing platform trade ID or confirm funds.
-  let result;try{result=await client.lookupOrder({id,cents:before.cents,tradeNo:before.trade_no||undefined});}catch(e){transaction(()=>recordFailure(db,id,'query',e,now));throw Error(safePaymentError(e));}
+  const method=methodFor(id);
+  let result;try{result=await channel(method).api.lookupOrder({id,cents:before.cents,tradeNo:before.trade_no||undefined});}catch(e){transaction(()=>recordFailure(db,id,'query',e,now));throw Error(safePaymentError(e));}
   if(result.id!==id||result.cents!==before.cents||typeof result.tradeNo!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(result.tradeNo)||!['0','1'].includes(String(result.status)))fail('ORDER_MISMATCH');
   return transaction(()=>{
    const current=gatewayOrder(db,id);
    if(!current||current.cents!==result.cents||(current.trade_no&&current.trade_no!==result.tradeNo))fail('ORDER_MISMATCH');
    db.exec("DELETE FROM payment_failures WHERE order_id=? AND stage='query'",id);
    if(String(result.status)==='1'){
-    const o=confirmOrder(db,{id,method:'alipay',cents:current.cents,receipt:'mengbai:'+result.tradeNo,checked:true});
+    const o=confirmOrder(db,{id,method,cents:current.cents,receipt:'mengbai:'+result.tradeNo,checked:true});
     db.exec("UPDATE gateway_payments SET trade_no=?,state='paid',paid_at=COALESCE(paid_at,?) WHERE order_id=?",result.tradeNo,now(),id);
     return {id,state:'paid',orderStatus:o.status};
    }

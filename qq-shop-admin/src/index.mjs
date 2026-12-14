@@ -4,13 +4,14 @@ import catalog from './catalog.json';
 import html from './admin.html';
 import storefront from './storefront.html';
 import startHtml from './shop-start.html';
+import {wechatV1Enabled} from './payment-mengbai-v1.mjs';
 import {webRoute} from './web-shop.mjs';
 import {initReceipt,receiptClaim,receiptConfigured} from './receipt-claim.mjs';
 import {setup,listOrders,createOrder,confirmOrder,cancelOrder,getCard,markSent,inventoryCounts} from './orders.mjs';
 import {initRequests,status,submit,listRequests,archiveRequests,beginBuyerCancellation,saveBuyerContact,adminBuyerContact,review,claim,delivered} from './requests.mjs';
 import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './support.mjs';
 import {initMonitor,record,overview} from './monitor.mjs';
-import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,paymentService,liveTestStatus,setLiveTest,liveDeliveryEvidence} from './payments.mjs';
+import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,wechatClientFor,paymentService,liveTestStatus,setLiveTest,liveDeliveryEvidence} from './payments.mjs';
 import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck,pilotReleaseEvidence,releaseBlocker} from './payment-pilot.mjs';
 import {probeStatus,probeList,probeOwns,probeCreate,probeQuery,probeNotify,catalogReleaseEvidence} from './payment-probe.mjs';
 import {callbackParams,reconcileBatch,serialQueue,reconcileOwned,markExpiredPaymentRequests} from './payment-recovery.mjs';
@@ -58,7 +59,7 @@ export class Inventory extends DurableObject {
  return out({ok:true,...await this.pilotQueue(()=>pilotScheduledCheck(this.ctx.storage,clientFor(this.env,{diagnostic:true,pilot:true})))});
  }
  const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
- const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),enabled:true});
+ const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),wechatClient:wechatClientFor(this.env),enabled:true});
  this.ctx.storage.transactionSync(()=>markExpiredPaymentRequests(this.sql));
  return out({ok:true,...await reconcileBatch(this.sql,service)});
  }
@@ -103,7 +104,7 @@ export class Inventory extends DurableObject {
  if(['/buyer-checkout','/web-checkout'].includes(p)?!paymentEnabled(this.env):!settlementEnabled(this.env))return out({error:'PAYMENT_DISABLED'},503);
  try{
  const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
- const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),enabled:true,accepting:()=>paymentConfiguration(this.env,this.sql).accepting,allowLiveTest:p==='/buyer-checkout'});
+ const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),wechatClient:wechatClientFor(this.env),enabled:true,accepting:()=>paymentConfiguration(this.env,this.sql).accepting,allowLiveTest:p==='/buyer-checkout',allowWechat:p==='/web-checkout'&&wechatV1Enabled(this.env)});
  if(p==='/payment-notify'){const query=new URL(req.url).search;if(query.length>8192)return out({error:'TOO_LARGE'},413);if(await probeOwns(this.ctx.storage,catalog,new URLSearchParams(query).get('out_trade_no'))){await this.pilotQueue(()=>probeNotify(this.ctx.storage,clientFor(this.env),query,catalog));}else await service.notify(query);return new Response('success',{headers:{...headers,'Content-Type':'text/plain'}});}
  const raw=await req.text();if(raw.length>4096)return out({error:'TOO_LARGE'},413);
  const data=JSON.parse(raw);if(['/buyer-checkout','/web-checkout'].includes(p)&&!(await catalogReleaseEvidence(this.ctx.storage,catalog)).ready)return out({error:'PAYMENT_PAUSED'},400);
@@ -140,7 +141,7 @@ export class Inventory extends DurableObject {
  const d=JSON.parse(raw),key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
  const result=this.ctx.storage.transactionSync(()=>beginBuyerCancellation(this.sql,d,key));
  if(result.state==='cancel_requested'&&result.newRequest&&settlementEnabled(this.env)&&gatewayOrder(this.sql,result.orderId)){
- const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),enabled:true});
+ const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),wechatClient:wechatClientFor(this.env),enabled:true});
  this.ctx.waitUntil(service.reconcile(result.orderId).catch(()=>{}));
  }
  return out({ok:true,requestId:result.requestId,state:result.state});
@@ -150,7 +151,7 @@ export class Inventory extends DurableObject {
  try{const raw=await req.text();if(raw.length>4096)return out({error:'TOO_LARGE'},413);const d=JSON.parse(raw);const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
  const result=this.ctx.storage.transactionSync(()=>p==='/buyer-status'?{items:(markExpiredPaymentRequests(this.sql),status(this.sql,d.openid,key))}:p==='/buyer-request'?{item:submit(this.sql,catalog,d,key)}:review(this.sql,catalog,d));
  if(p==='/buyer-status'&&settlementEnabled(this.env)&&result.items.some(x=>x.order_status==='pending'&&x.order_id)){
-  const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),enabled:true});
+  const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),wechatClient:wechatClientFor(this.env),enabled:true});
   this.ctx.waitUntil(reconcileOwned(this.sql,service,result.items).catch(()=>{}));
  }
  return out({ok:true,...result});}catch(e){return out({error:['INVALID_INPUT','INVALID_BUYER','NO_STOCK','REQUEST_LIMIT','INVALID_STATUS'].includes(e.message)?e.message:'REQUEST_FAILED'},400);}

@@ -9,7 +9,7 @@ export async function receiptClaim({db,transaction,key,client,openid,receipt,now
  if(typeof openid!=='string'||!/^web_[a-f0-9]{64}$/.test(openid)||!validReceipt(receipt))fail('INVALID_INPUT');
  const row=transaction(()=>{
   const rows=status(db,openid,key);
-  if(rows.length!==1||!rows[0].order_id||!['paid','delivered'].includes(rows[0].order_status))fail('RECEIPT_NOT_READY');
+  if(rows.length!==1||rows[0].method!=='alipay'||!rows[0].order_id||!['paid','delivered'].includes(rows[0].order_status))fail('RECEIPT_NOT_READY');
   const item=rows[0],p=gatewayOrder(db,item.order_id);
   if(!p||p.state!=='paid'||p.request_id!==item.id||p.cents!==item.cents||!p.trade_no)fail('RECEIPT_NOT_READY');
   const k=createHmac('sha256',key).update('web-receipt:'+openid).digest('hex'),t=now();

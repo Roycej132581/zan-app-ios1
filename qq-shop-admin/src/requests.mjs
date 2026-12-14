@@ -8,7 +8,7 @@ const fields="r.id,r.sku,r.cents,r.method,r.created,r.state,r.order_id,o.status 
 const join=" FROM qq_requests r LEFT JOIN shop_orders o ON r.order_id=o.id LEFT JOIN payment_cancel_requests c ON c.order_id=r.order_id";
 function expire(db){db.exec("UPDATE qq_requests SET state='expired' WHERE state='requested' AND created<?",Date.now()-86400000);}
 export function status(db,openid,key){expire(db);return db.exec("SELECT "+fields+join+" WHERE r.buyer_key=? ORDER BY r.created DESC LIMIT 5",keyFor(openid,key)).toArray();}
-export function submit(db,catalog,data,key){const k=keyFor(data.openid,key),sku=catalog.variants.find(x=>x.id===data.sku);if(!sku||data.method!=='alipay')bad('INVALID_INPUT');expire(db);
+export function submit(db,catalog,data,key,{allowWechat=false}={}){const k=keyFor(data.openid,key),sku=catalog.variants.find(x=>x.id===data.sku);if(!sku||!(data.method==='alipay'||(allowWechat&&data.method==='wechat')))bad('INVALID_INPUT');expire(db);
 const existing=one(db,"SELECT "+fields+join+" WHERE r.buyer_key=? AND (r.state='requested' OR (r.state='accepted' AND o.status='pending')) ORDER BY r.created DESC LIMIT 1",k);if(existing)return existing;
 if(!one(db,'SELECT id FROM cards WHERE sku=? AND order_id IS NULL LIMIT 1',sku.id))bad('NO_STOCK');
 if(one(db,"SELECT COUNT(*) AS n FROM qq_requests WHERE state='requested'").n>=100)bad('REQUEST_LIMIT');

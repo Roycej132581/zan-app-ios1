@@ -9,13 +9,13 @@ import {initRequests,status} from './src/requests.mjs';
 import {initPayment,paymentService,paymentEnabled,gatewayOrder,paymentPaused,setPaymentPaused,paymentConfiguration,listGatewayPayments} from './src/payments.mjs';
 const catalog={variants:[{id:'monthly',name:'月卡',cents:500},{id:'yearly',name:'年卡',cents:4500}]};
 const input={openid:'buyer-A',sku:'monthly',cents:500};
-function fixture({enabled=true,createFailure=false,proofFailure=false,lookupStatus='1',lookupMismatch=false,lookupFailure=false,now=Date.now}={}){
+function fixture({enabled=true,createFailure=false,proofFailure=false,lookupStatus='1',lookupMismatch=false,lookupFailure=false,now=Date.now,stockSku='monthly'}={}){
  const raw=new DatabaseSync(':memory:');
  const db={exec(q,...v){const stmt=raw.prepare(q);if(/^SELECT/i.test(q)){const rows=stmt.all(...v);return {toArray:()=>rows};}stmt.run(...v);return {toArray:()=>[]};}};
  const transaction=fn=>{raw.exec('BEGIN IMMEDIATE');try{const x=fn();raw.exec('COMMIT');return x;}catch(e){raw.exec('ROLLBACK');throw e;}};
  const key=randomBytes(32);
  db.exec('CREATE TABLE cards(id TEXT PRIMARY KEY,sku TEXT,cipher TEXT,created INTEGER,order_id TEXT UNIQUE)');
- for(let i=0;i<2;i++){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',key,iv),body=Buffer.concat([c.update('MOCK-CARD-'+i),c.final()]);db.exec('INSERT INTO cards VALUES(?,?,?,?,NULL)','card-'+i,'monthly',Buffer.concat([iv,c.getAuthTag(),body]).toString('base64'),i);}
+ for(let i=0;i<2;i++){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',key,iv),body=Buffer.concat([c.update('MOCK-CARD-'+i),c.final()]);db.exec('INSERT INTO cards VALUES(?,?,?,?,NULL)','card-'+i,stockSku,Buffer.concat([iv,c.getAuthTag(),body]).toString('base64'),i);}
  setup(db);initRequests(db);initPayment(db);
  let calls=0,verifications=0,accepting=true;
  const client={async createOrder(x){calls++;if(createFailure)throw Error('NETWORK');const tradeNo='trade-'+calls;return {...x,tradeNo,payUrl:'https://pay.336sc.cn/cashier/'+tradeNo};},async lookupOrder(expected){if(lookupFailure)throw Error('PAYMENT_NETWORK_TIMEOUT');return {id:expected.id,cents:lookupMismatch?1:expected.cents,tradeNo:expected.tradeNo||'recovered-trade',status:lookupStatus};},async verifyPaidNotification(query,expected){verifications++;const p=new URLSearchParams(query);if(proofFailure||p.get('mockVerified')!=='yes')throw Error('INVALID_NOTIFICATION_SIGNATURE');return {...expected,provider:'mengbai-rsa-v2'};}};
@@ -383,4 +383,96 @@ test('receipt claim requires owned settled order and signed upstream receipt, re
  assert.equal(receiptConfigured({SHOP_ALIPAY_RECEIPT_FIELD:'api_trade_no'}),false);
  assert.equal(receiptConfigured({SHOP_ALIPAY_RECEIPT_FIELD:'api_trade_no',SHOP_ALIPAY_RECEIPT_VERIFIED:'true'}),true);
  }finally{f.close()}
+});
+
+import {createWechatV1Client,signV1} from './src/payment-mengbai-v1.mjs';
+import {issueInvite,webRoute} from './src/web-shop.mjs';
+import {groupMenuReply} from '../qq-shop/bot-group.mjs';
+
+test('mock QQ group → WeChat V1 web checkout → authenticated pickup, stock allocated exactly once',async()=>{
+ const sku='qq-level-month',cents=500,origin='https://staging.example.invalid',pid='1001',secret='mock-only-merchant-key';
+ const gateway='https://pay.336sc.cn',callbackUrl=origin+'/pay/mengbai/notify',tradeNo='mock-wechat-1';
+ const product={id:sku,name:'月卡',cents,available:true};
+ const f=fixture({stockSku:sku});
+ try{
+  const env={SHOP_WEB_INVITE_KEY:'2'.repeat(64),SHOP_WEB_CHECKOUT_ENABLED:'true',SHOP_PAYMENT_ENABLED:'true',SHOP_PAYMENT_VERIFIED:'true',SHOP_QQ_DELIVERY_ENABLED:'true',SHOP_WECHAT_V1_ENABLED:'true',SHOP_WECHAT_V1_PID:pid,SHOP_WECHAT_V1_KEY:secret,SHOP_WECHAT_V1_CALLBACK_URL:callbackUrl};
+  const now=Date.now(),token=issueInvite(env,now),other=issueInvite(env,now);
+  const menu=await groupMenuReply('购买',{webEnabled:true,token:'mock-bot',fetcher:async()=>Response.json({ok:true,items:[product]})});
+  assert.match(menu,/回复“购买 1”/);
+  const group=await groupMenuReply('购买 1',{webEnabled:true,token:'mock-bot',fetcher:async()=>Response.json({ok:true,items:[product]})});
+  const link=new URL(group.match(/https:\/\/[^\s]+\/start\?sku=[a-z-]+/)[0]);
+  assert.equal(link.searchParams.get('sku'),sku);
+  let id='',creates=0,queries=0,remotePaid=false,providerUrl=gateway+'/cashier/'+tradeNo;
+  const wechatClient=createWechatV1Client({pid,key:secret,callbackUrl,fetcher:async(url,options)=>{
+   assert.equal(options.method,'POST');
+   assert.equal(options.redirect,'error');
+   assert.ok(!url.includes(secret));
+   const params=Object.fromEntries(new URLSearchParams(options.body));
+   assert.equal(params.pid,pid);
+   if(url===gateway+'/mapi.php'){
+    creates++;
+    assert.equal(params.type,'wxpay');assert.equal(params.money,'5.00');assert.equal(params.notify_url,callbackUrl);assert.equal(params.sign_type,'MD5');assert.equal(params.sign,signV1(params,secret));assert.ok(!('key' in params));
+    id=params.out_trade_no;
+    return Response.json({code:1,out_trade_no:id,trade_no:tradeNo,payurl:providerUrl});
+   }
+   assert.equal(url,gateway+'/api.php?act=order');queries++;
+   assert.equal(params.key,secret);assert.equal(params.out_trade_no,id);
+   return Response.json({code:1,out_trade_no:id,trade_no:tradeNo,type:'wxpay',money:'5.00',status:remotePaid?1:0});
+  }});
+  const sale=paymentService({db:f.db,transaction:f.transaction,key:f.key,catalog:{variants:[product]},client:{createOrder(){assert.fail('Alipay V2 must not be called by WeChat')}},wechatClient,enabled:true,allowWechat:true,now:()=>now});
+  const stub={async fetch(req){
+   if(typeof req==='string')return Response.json({ok:true,items:[product]});
+   const data=await req.json();
+   try{
+    const path=new URL(req.url).pathname;
+    const result=path==='/web-checkout'?await sale.checkout(data):path==='/buyer-claim'?claim(f.db,data,f.key):path==='/buyer-delivered'?delivered(f.db,data,f.key):assert.fail(path);
+    return Response.json({ok:true,...result});
+   }catch(e){return Response.json({error:e.message},{status:400})}
+  }};
+  function route(path,data,auth=token,e=env){
+   const req=data===undefined?new Request(origin+path):new Request(origin+path,{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:JSON.stringify(data)});
+   return webRoute(req,e,{stub,now,html:''});
+  }
+  const checkout={sku:link.searchParams.get('sku'),cents,method:'wechat'};
+  assert.equal((await (await route('/shop/api/catalog')).json()).wechat,true);
+  assert.equal((await route('/shop/api/checkout',checkout,token,{...env,SHOP_WECHAT_V1_ENABLED:'false'})).status,403);
+  assert.equal((await route('/shop/api/checkout',checkout,token,{...env,SHOP_WECHAT_V1_CALLBACK_URL:'https://wrong.example.invalid/pay/mengbai/notify'})).status,403);
+  assert.equal(creates,0);
+  const [a,b]=await Promise.all([route('/shop/api/checkout',checkout),route('/shop/api/checkout',checkout)].map(async r=>(await r).json()));
+  assert.equal(a.id,b.id);assert.equal(creates,1);assert.equal(a.payUrl||b.payUrl,providerUrl);
+  const cardReq={id:a.requestId};
+  assert.equal((await (await route('/shop/api/claim',cardReq)).json()).error,'NOT_PAID');
+  const payload={pid,type:'wxpay',out_trade_no:id,trade_no:tradeNo,money:'5.00',trade_status:'TRADE_SUCCESS',sign_type:'MD5'};
+  const signed={...payload,sign:signV1(payload,secret)};
+  await assert.rejects(sale.notify(new URLSearchParams({...signed,money:'0.01'})),/INVALID_NOTIFICATION_SIGNATURE/);
+  const downgrade={...payload,type:'alipay'};
+  await assert.rejects(sale.notify(new URLSearchParams({...downgrade,sign:signV1(downgrade,secret)})),/ORDER_MISMATCH/);
+  assert.equal(queries,0);
+  await assert.rejects(sale.notify(new URLSearchParams(signed)),/PAYMENT_NOT_CONFIRMED/);
+  remotePaid=true;
+  await sale.notify(new URLSearchParams(signed));
+  await sale.reconcile(id);
+  assert.equal((await (await route('/shop/api/claim',cardReq,other)).json()).error,'ORDER_NOT_FOUND');
+  const c=await (await route('/shop/api/claim',cardReq)).json();
+  assert.equal(c.card,'MOCK-CARD-0');
+  assert.equal((await route('/shop/api/delivered',cardReq)).status,200);
+  await sale.notify(new URLSearchParams(signed));
+  assert.equal((await (await route('/shop/api/claim',cardReq)).json()).card,c.card);
+  assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
+  assert.equal(f.db.exec('SELECT method,status FROM shop_orders').toArray()[0].method,'wechat');
+ }finally{f.close()}
+});
+
+test('WeChat V1 rejects off-site payment URLs and mismatched authenticated order data',async()=>{
+ const pid='1001',key='mock-only-merchant-key',expected={id:'mock-order',tradeNo:'paid-trade',cents:500};
+ const client=createWechatV1Client({pid,key,callbackUrl:'https://stage.example.invalid/pay/mengbai/notify',fetcher:async url=>url.endsWith('/mapi.php')?
+  Response.json({code:1,out_trade_no:expected.id,trade_no:expected.tradeNo,payurl:'https://example.invalid/cashier/'+expected.tradeNo}):
+  Response.json({code:1,out_trade_no:expected.id,trade_no:expected.tradeNo,type:'wxpay',money:'4.99',status:1})});
+ await assert.rejects(client.createOrder({...expected,name:'test'}),/INVALID_CASHIER_URL/);
+ await assert.rejects(client.lookupOrder(expected),/ORDER_MISMATCH/);
+});
+
+test('V1 signature sorts fields, uses decoded text and skips empty/signature parameters',()=>{
+ const fields={type:'wxpay',sign_type:'MD5',out_trade_no:'mock-01',empty:'  ',money:'5.00',name:'月卡',pid:'1001',sign:'ignored'};
+ assert.equal(signV1(fields,'mock-only-merchant-key'),'c1b10f2a9ccc8c5f7e99d44e1b333e6c');
 });

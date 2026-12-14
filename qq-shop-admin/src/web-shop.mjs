@@ -1,4 +1,5 @@
 import {createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
+import {wechatV1Enabled} from './payment-mengbai-v1.mjs';
 const keyOK=e=>typeof e.SHOP_WEB_INVITE_KEY==='string'&&/^[a-f0-9]{64}$/.test(e.SHOP_WEB_INVITE_KEY);
 const sign=(p,e)=>createHmac('sha256',Buffer.from(e.SHOP_WEB_INVITE_KEY,'hex')).update('web-invite-v1:'+p).digest('hex');
 export const enabled=e=>keyOK(e)&&e.SHOP_WEB_CHECKOUT_ENABLED==='true'&&e.SHOP_PAYMENT_ENABLED==='true'&&e.SHOP_PAYMENT_VERIFIED==='true'&&e.SHOP_QQ_DELIVERY_ENABLED==='true';
@@ -26,13 +27,14 @@ function receiptCookieValue(token,now){
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v);
 export async function webRoute(req,e,{stub,html,headers={},adminAuthorized=false,now=Date.now(),startHtml='',fetcher=fetch}){
  const url=new URL(req.url),p=url.pathname,h={...headers,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'};
+ const wechat=wechatV1Enabled(e)&&new URL(e.SHOP_WECHAT_V1_CALLBACK_URL).origin===url.origin;
  const out=(d,status=200)=>Response.json(d,{status,headers:h});
  if(p==='/shop/start'&&req.method==='GET'){
  if(!publicEnabled(e))return new Response('自助购买暂未开放，请联系商家。',{status:503,headers:{...h,'Content-Type':'text/plain; charset=utf-8'}});
  return new Response(startHtml.replace('TURNSTILE_SITE_KEY',e.SHOP_TURNSTILE_SITE_KEY),{headers:{...h,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline' https://challenges.cloudflare.com; style-src 'unsafe-inline'; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"}});
  }
  if(p==='/shop'&&req.method==='GET')return new Response(html,{headers:{...h,'Content-Type':'text/html; charset=utf-8'}});
- if(p==='/shop/api/catalog'&&req.method==='GET'){try{const r=await stub.fetch('https://internal/availability'),d=await r.json();if(!r.ok||!d.ok||!Array.isArray(d.items))throw Error();return out({ok:true,items:d.items.map(({id,name,cents,available})=>({id,name,cents,available:available===true})),pilot:enabled(e),public:publicEnabled(e),receiptEnabled:e.SHOP_ALIPAY_RECEIPT_VERIFIED==='true'&&e.SHOP_WEB_CLAIM_ENABLED==='true'&&['api_trade_no','channel_trade_no','alipay_trade_no'].includes(e.SHOP_ALIPAY_RECEIPT_FIELD)})}catch{return out({error:'CATALOG_UNAVAILABLE'},503)}}
+ if(p==='/shop/api/catalog'&&req.method==='GET'){try{const r=await stub.fetch('https://internal/availability'),d=await r.json();if(!r.ok||!d.ok||!Array.isArray(d.items))throw Error();return out({ok:true,items:d.items.map(({id,name,cents,available})=>({id,name,cents,available:available===true})),pilot:enabled(e),wechat:enabled(e)&&wechat,public:publicEnabled(e),receiptEnabled:e.SHOP_ALIPAY_RECEIPT_VERIFIED==='true'&&e.SHOP_WEB_CLAIM_ENABLED==='true'&&['api_trade_no','channel_trade_no','alipay_trade_no'].includes(e.SHOP_ALIPAY_RECEIPT_FIELD)})}catch{return out({error:'CATALOG_UNAVAILABLE'},503)}}
  if(req.method!=='POST')return out({error:'NOT_FOUND'},404);
  if(req.headers.get('Origin')!==url.origin)return out({error:'INVALID_ORIGIN'},403);
  if(p==='/shop/api/start'){
@@ -55,7 +57,10 @@ export async function webRoute(req,e,{stub,html,headers={},adminAuthorized=false
  const raw=await req.text();if(raw.length>1024)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);
  if(!d||typeof d!=='object'||Array.isArray(d))return out({error:'INVALID_INPUT'},400);
  const data={openid:i.openid};
- if(p.endsWith('/checkout')){if(typeof d.sku!=='string'||!/^qq-level-[a-z-]{1,32}$/.test(d.sku)||!Number.isSafeInteger(d.cents)||d.cents<1)return out({error:'INVALID_INPUT'},400);data.sku=d.sku;data.cents=d.cents}
+ if(p.endsWith('/checkout')){if(typeof d.sku!=='string'||!/^qq-level-[a-z-]{1,32}$/.test(d.sku)||!Number.isSafeInteger(d.cents)||d.cents<1)return out({error:'INVALID_INPUT'},400);data.sku=d.sku;data.cents=d.cents;
+ if(d.method!==undefined){if(d.method!=='alipay'&&d.method!=='wechat')return out({error:'INVALID_INPUT'},400);
+ if(d.method==='wechat'&&!wechat)return out({error:'WECHAT_DISABLED'},403);
+ data.method=d.method}}
  else if(p.endsWith('/receipt-claim')){if(typeof d.receipt!=='string'||!/^[0-9]{16,64}$/.test(d.receipt))return out({error:'INVALID_INPUT'},400);data.receipt=d.receipt}
  else if(!p.endsWith('/status')){if(!uuid(d.id))return out({error:'INVALID_INPUT'},400);data.id=d.id}
  const r=await stub.fetch(new Request('https://internal'+paths[p],{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})),v=await r.json();
