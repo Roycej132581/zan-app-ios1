@@ -1,0 +1,29 @@
+name: Verify packaged QQ shop bot runtime
+on:
+  push:
+    branches: [niuniu-qq-shop]
+    paths: ['qq-shop/**','.github/workflows/test-shop-container.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker build -t niuniu-shop:test -f qq-shop/Dockerfile .
+      - name: Verify real image imports and isolated group menu
+        run: |
+          docker run --rm --entrypoint node niuniu-shop:test --input-type=module -e '
+          import assert from "node:assert/strict";
+          import {configuration} from "./bot-runtime.mjs";
+          import {groupMenuReply} from "./bot-group.mjs";
+          assert.equal(typeof configuration,"function");
+          assert.match(await groupMenuReply("购买",{token:"fake",fetcher:async()=>Response.json({ok:true,items:[{id:"month",name:"月卡",cents:500,available:true}]})}),/¥5.00/);
+          assert.match(await groupMenuReply("你好",{mentioned:true}),/私聊/);
+          assert.equal(await groupMenuReply("领取卡密 test"),null);
+          console.log("PACKAGED_GROUP_RUNTIME_OK");
+          '

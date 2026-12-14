@@ -15,6 +15,7 @@ assert.match(await groupMenuReply('<@!123> 购买',{token:'fake',fetcher:publicF
 assert.equal(await groupMenuReply('大家好',{token:'fake',fetcher:publicFetch}),null);
 assert.equal(await groupMenuReply('领取卡密 test',{token:'fake',fetcher:publicFetch}),null);
 assert.match(await groupMenuReply('领取卡密 test',{mentioned:true}),/私聊/);
+assert.match(await groupMenuReply('你好',{mentioned:true}),/私聊/);
 class GroupSocket extends EventTarget{
  constructor(){super();queueMicrotask(()=>this.event({op:10,d:{heartbeat_interval:5000}}));}
  event(p){this.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(p)}))}

@@ -42,15 +42,16 @@ export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=1800
  else if(p.op===0&&['GROUP_AT_MESSAGE_CREATE','GROUP_MESSAGE_CREATE'].includes(p.t)&&ready){
  const group=p.d?.group_openid,id=p.d?.id,content=p.d?.content;
  if(typeof group!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(group)||typeof id!=='string'||!id||id.length>512||typeof content!=='string'||content.length>2048)return;
+ log('Group message event received: '+p.t);
  const now=Date.now();for(const [k,expiry] of seen)if(expiry<=now)seen.delete(k);
  const key='group:'+group+':'+id;if(seen.has(key)||seen.size>=4096)return;
  seen.set(key,now+600000);
  replyChain=replyChain.then(async()=>{try{
   const answer=await groupReply(content,{mentioned:p.t==='GROUP_AT_MESSAGE_CREATE'});
-  if(answer===null)return;
+  if(answer===null){log('Group message ignored: unmatched command');return;}
   if(typeof answer!=='string'||!answer)throw Error('INVALID_GROUP_REPLY');
   const r=await fetcher(api+'/v2/groups/'+encodeURIComponent(group)+'/messages',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify({msg_type:0,content:answer,msg_id:id,msg_seq:1}),redirect:'error',signal:AbortSignal.timeout(10000)});
-  if(r.ok){sent++;log('Passive group menu reply accepted');Promise.resolve().then(onHeartbeat).catch(()=>{});}else{failed++;log('Passive group reply HTTP '+r.status);}
+  if(r.ok){sent++;log('Passive group menu reply accepted');Promise.resolve().then(onHeartbeat).catch(()=>{});}else{failed++;let code='UNKNOWN';try{const d=await r.json();if(Number.isSafeInteger(d.code))code=String(d.code)}catch{}log('Passive group reply HTTP '+r.status+' QQ_CODE_'+code);}
  }catch{failed++;log('Passive group reply transport failed');}});
  }
  else if(p.op===0&&p.t==='C2C_MESSAGE_CREATE'&&ready){
