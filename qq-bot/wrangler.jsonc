@@ -1,0 +1,12 @@
+{
+  "name": "niuniu-qq-bot-xiaoniu",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-12-07",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "vars": {
+    "QQ_APPID": "1906591222"
+  }
+}
