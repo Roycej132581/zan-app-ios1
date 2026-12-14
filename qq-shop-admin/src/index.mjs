@@ -7,7 +7,6 @@ import {initRequests,status,submit,listRequests,review,claim,delivered} from './
 import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './support.mjs';
 import {initMonitor,record,overview} from './monitor.mjs';
 import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,paymentService} from './payments.mjs';
-import {relayStart,relayFinish} from './merchant-relay.mjs';
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
 const out=(d,status=200)=>Response.json(d,{status,headers});
 function validAuth(req,env){const a=Buffer.from(req.headers.get('Authorization')||''),b=Buffer.from('Bearer '+(env.SHOP_ADMIN_TOKEN||''));return a.length===b.length&&timingSafeEqual(a,b)}
@@ -17,15 +16,6 @@ export class Inventory extends DurableObject {
  stock(){const counts=Object.fromEntries(this.sql.exec('SELECT sku, COUNT(*) AS n FROM cards WHERE order_id IS NULL GROUP BY sku').toArray().map(x=>[x.sku,x.n]));return catalog.variants.map(v=>({...v,stock:counts[v.id]||0}));}
  async fetch(req){const p=new URL(req.url).pathname;if(p==='/availability'&&req.method==='GET')return out({ok:true,items:this.stock().map(({id,name,cents,stock})=>({id,name,cents,available:stock>0}))});if(p==='/stock'&&req.method==='GET')return out({ok:true,items:this.stock()});if(p==='/orders'&&req.method==='GET')return out({ok:true,orders:listOrders(this.sql)});
  if(p==='/overview'&&req.method==='GET')return out({ok:true,...overview(this.sql),deliveryEnabled:paymentConfiguration(this.env,this.sql).deliveryEnabled,paymentEnabled:paymentConfiguration(this.env,this.sql).accepting});
- if(['/merchant-probe-start','/merchant-probe-finish'].includes(p)&&req.method==='POST'){
- try{
- if(paymentConfiguration(this.env,this.sql).accepting||settlementEnabled(this.env))return out({error:'PAYMENT_ACTIVE'},409);
- const raw=await req.text();if(raw.length>20000)return out({error:'INVALID_INPUT'},400);
- const d=JSON.parse(raw);
- if(p==='/merchant-probe-start'){if(d.checked!==true)return out({error:'INVALID_INPUT'},400);return out({ok:true,...await this.ctx.blockConcurrencyWhile(()=>relayStart(this.ctx.storage,this.env))});}
- return out({ok:true,...await this.ctx.blockConcurrencyWhile(()=>relayFinish(this.ctx.storage,this.env,d))});
- }catch(e){return out({error:['NOT_CONFIGURED','RELAY_RATE_LIMIT','RELAY_EXPIRED','INVALID_INPUT','PAYMENT_RSA_IMPORT_FAILED','PAYMENT_RSA_OPERATION_FAILED'].includes(e.message)?e.message:'RELAY_FAILED'},400);}
- }
  if(p==='/payment-diagnostic'&&req.method==='POST'){
  try{
  const raw=await req.text();if(raw.length>128||JSON.parse(raw).checked!==true)return out({error:'INVALID_INPUT'},400);
@@ -88,12 +78,6 @@ export default {async fetch(req,env){const p=new URL(req.url).pathname;if(p==='/
  const expected=Buffer.from('Bearer '+createHmac('sha256',env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-requests-v1').digest('hex'));const actual=Buffer.from(req.headers.get('Authorization')||'');if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return out({error:'UNAUTHORIZED'},401);
  if(!paymentEnabled(env))return out({error:'PAYMENT_DISABLED'},503);
  const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch(new Request('https://internal/buyer-checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:req.body}));
- }
- if(['/bot/merchant-probe-start','/bot/merchant-probe-finish'].includes(p)&&req.method==='POST'){
- if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32)return out({error:'NOT_CONFIGURED'},503);
- const expected=Buffer.from('Bearer '+createHmac('sha256',env.SHOP_ADMIN_TOKEN).update('niuniu-shop-runtime-report-v1').digest('hex')),actual=Buffer.from(req.headers.get('Authorization')||'');
- if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return out({error:'UNAUTHORIZED'},401);
- const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch(new Request('https://internal'+p.slice(4),{method:'POST',body:req.body}));
  }
  if(p==='/bot/runtime-report'&&req.method==='POST'){if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32)return out({error:'NOT_CONFIGURED'},503);const expected=Buffer.from('Bearer '+createHmac('sha256',env.SHOP_ADMIN_TOKEN).update('niuniu-shop-runtime-report-v1').digest('hex'));const actual=Buffer.from(req.headers.get('Authorization')||'');if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return out({error:'UNAUTHORIZED'},401);const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch(new Request('https://internal/runtime-report',{method:'POST',body:req.body}));}
  if(p==='/bot/availability'&&req.method==='GET'){

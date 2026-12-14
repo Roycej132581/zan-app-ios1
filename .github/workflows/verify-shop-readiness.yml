@@ -30,14 +30,17 @@ jobs:
           const prod=o.runtime?.find(x=>x.mode==='production');
           console.log('PRODUCTION_BOT_STATE='+(['heartbeat','offline','stale','unverified'].includes(prod?.state)?prod.state:'unknown'));
           if(Number.isFinite(prod?.updated))console.log('PRODUCTION_HEARTBEAT_AGE_SECONDS='+Math.max(0,Math.floor((Date.now()-prod.updated)/1000)));
+          let passed=0;
           for(let i=0;i<3;i++){
-           const {status,d}=await get('/api/payment-diagnostic',{checked:true});
-           if(status===200&&d.ok&&d.signed&&d.merchantMatched){console.log('RSA_READ_ONLY_VERIFIED');break;}
-           const err=typeof d.error==='string'&&/^[A-Z_]{1,50}$/.test(d.error)?d.error:'UNKNOWN';
-           console.log('RSA_CHECK_HTTP_'+status+'_'+err);
-           if(status!==404)break;
-           await new Promise(r=>setTimeout(r,3000));
+           try{
+            const {status,d}=await get('/api/payment-diagnostic',{checked:true});
+            if(status===200&&d.ok&&d.signed&&d.merchantMatched){passed++;console.log('RSA_CHECK_'+(i+1)+'_VERIFIED');}
+            else{const err=typeof d.error==='string'&&/^[A-Z_]{1,50}$/.test(d.error)?d.error:'UNKNOWN';console.log('RSA_CHECK_'+(i+1)+'_HTTP_'+status+'_'+err);}
+           }catch{console.log('RSA_CHECK_'+(i+1)+'_TRANSPORT_FAILED');}
+           if(i<2)await new Promise(r=>setTimeout(r,3000));
           }
+          console.log('RSA_STABILITY='+passed+'/3');
+          if(passed!==3)process.exitCode=1;
           // Credential-free comparative probe from GitHub runner; never follow redirects or create orders.
           for(const [label,path,method] of [['ROOT','/','HEAD'],['MERCHANT','/api/merchant/info','POST']]){
            try{const r=await fetch('https://pay.336sc.cn'+path,{method,redirect:'manual',signal:AbortSignal.timeout(15000),...(method==='POST'?{headers:{'Content-Type':'application/x-www-form-urlencoded'},body:''}:{})});console.log('RUNNER_'+label+'_HTTP_'+r.status);await r.body?.cancel();}catch(e){console.log('RUNNER_'+label+'_'+(['TimeoutError','AbortError'].includes(e?.name)?'TIMEOUT':'NETWORK_FAILED'));}

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
-import {randomBytes,createCipheriv} from 'node:crypto';
+import {randomBytes,createCipheriv,generateKeyPairSync} from 'node:crypto';
+import {createPaymentClient,signFields,verifyFields} from './src/payment-mengbai-v2.mjs';
+import {claim,delivered} from './src/requests.mjs';
 import {setup,getCard,markSent} from './src/orders.mjs';
 import {initRequests,status} from './src/requests.mjs';
 import {initPayment,paymentService,paymentEnabled,gatewayOrder,paymentPaused,setPaymentPaused,paymentConfiguration,listGatewayPayments} from './src/payments.mjs';
@@ -53,4 +55,38 @@ test('unpaid or mismatched lookup never releases inventory or marks paid',async(
  for(const opts of [{lookupStatus:'0'},{lookupMismatch:true}]){
  const f=fixture({createFailure:true,...opts});try{const a=await f.svc.checkout(input);if(opts.lookupMismatch)await assert.rejects(()=>f.svc.reconcile(a.id),/ORDER_MISMATCH/);else assert.equal((await f.svc.reconcile(a.id)).orderStatus,'pending');assert.throws(()=>getCard(f.db,{id:a.id},f.key),/NOT_PAID/);assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);}finally{f.close();}
  }
+});
+
+test('signed simulated provider: checkout, rejected tampering, paid callback and buyer-only idempotent card delivery',async()=>{
+ const f=fixture();
+ try{
+  const keys=()=>generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs8',format:'pem'}});
+  const merchant=keys(),platform=keys(),pid='test-only',now=()=>1797236363000,timestamp='1797236363';
+  const signed=fields=>{const d={...fields,sign_type:'RSA'};return {...d,sign:signFields(d,platform.privateKey)}};
+  let merchantOrder,queries=0;
+  const tradeNo='mock-trade';
+  const client=createPaymentClient({pid,merchantPrivateKey:merchant.privateKey,platformPublicKey:platform.publicKey,callbackUrl:'https://example.invalid/notify',enabled:true,now,fetcher:async(url,opts)=>{
+   const p=Object.fromEntries(new URLSearchParams(opts.body));
+   assert.equal(p.pid,pid);assert.ok(verifyFields(p,merchant.publicKey));
+   if(url.endsWith('/api/pay/create')){assert.equal(p.money,'5.00');assert.equal(p.type,'alipay');merchantOrder=p.out_trade_no;return Response.json(signed({code:0,trade_no:tradeNo,pay_type:'alipay',timestamp,pay_info:{jump:'https://pay.336sc.cn/cashier/'+tradeNo}}));}
+   assert.ok(url.endsWith('/api/pay/query'));queries++;
+   assert.equal(p.out_trade_no,merchantOrder);
+   return Response.json(signed({code:0,pid,type:'alipay',out_trade_no:merchantOrder,trade_no:tradeNo,money:'5.00',status:'1',timestamp}));
+  }});
+  const service=paymentService({db:f.db,transaction:f.transaction,catalog,key:f.key,client,enabled:true,now});
+  const order=await service.checkout(input);
+  assert.equal(order.state,'pending');assert.equal(order.id,merchantOrder);
+  assert.throws(()=>claim(f.db,{id:order.requestId,openid:input.openid},f.key),/NOT_PAID/);
+  const callback=signed({pid,type:'alipay',out_trade_no:merchantOrder,trade_no:tradeNo,money:'5.00',trade_status:'TRADE_SUCCESS',timestamp});
+  await assert.rejects(()=>service.notify(new URLSearchParams({...callback,money:'0.01'})),/INVALID_NOTIFICATION_SIGNATURE/);
+  assert.equal(queries,0);
+  await service.notify(new URLSearchParams(callback));
+  assert.equal(queries,1);
+  assert.throws(()=>claim(f.db,{id:order.requestId,openid:'buyer-B'},f.key),/ORDER_NOT_FOUND/);
+  assert.equal(claim(f.db,{id:order.requestId,openid:input.openid},f.key).card,'MOCK-CARD-0');
+  delivered(f.db,{id:order.requestId,openid:input.openid},f.key);
+  await service.notify(new URLSearchParams(callback));
+  assert.equal(claim(f.db,{id:order.requestId,openid:input.openid},f.key).card,'MOCK-CARD-0');
+  assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
+ }finally{f.close()}
 });
