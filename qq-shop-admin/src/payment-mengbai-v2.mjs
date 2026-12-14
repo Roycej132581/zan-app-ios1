@@ -130,7 +130,7 @@ export function createPaymentClient({pid,merchantPrivateKey,platformPublicKey,ca
   if(url.origin!==origin||url.username||url.password||url.hash||url.pathname!=='/cashier/'+encodeURIComponent(tradeNo)||url.search)fail('INVALID_CASHIER_URL');
   return {id,tradeNo,cents,payUrl:url.href};
  }
- async function lookupOrder(expected){
+ async function lookupOrder(expected,{inspectReceipt=false}={}){
   const d=await call('/api/pay/query',{out_trade_no:orderId(expected.id),...(expected.tradeNo?{trade_no:orderId(expected.tradeNo)}:{})});
   const tradeNo=orderId(d.trade_no);
   matchOrder(d,{...expected,tradeNo:expected.tradeNo||tradeNo},merchant);
@@ -140,6 +140,7 @@ export function createPaymentClient({pid,merchantPrivateKey,platformPublicKey,ca
   if(['api_trade_no','channel_trade_no','alipay_trade_no'].includes(upstreamTradeField)&&String(d.status)==='1'){
    const v=d[upstreamTradeField];if(typeof v==='string'&&/^[0-9]{16,64}$/.test(v)&&v!==tradeNo&&v!==expected.id)result.alipayTradeNo=v;
   }
+  if(inspectReceipt)result.receiptFields=String(d.status)==='1'?['api_trade_no','channel_trade_no','alipay_trade_no'].filter(k=>typeof d[k]==='string'&&/^[0-9]{16,64}$/.test(d[k])&&d[k]!==tradeNo&&d[k]!==expected.id):[];
   return result;
  }
  async function queryPaid(expected){
