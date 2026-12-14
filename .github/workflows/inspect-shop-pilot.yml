@@ -33,10 +33,16 @@ jobs:
             console.log(label+'_STATE='+(['creating','review','pending','paid'].includes(p.state)?p.state:'unknown'));
             console.log(label+'_AMOUNT_CENTS='+p.cents);
             console.log(label+'_CALLBACK_VERIFIED='+p.callbackVerified+' QUERY_VERIFIED='+p.queryVerified);
+            console.log(label+'_CALLBACK_LAST='+ (p.callbackLast?(['GET','POST'].includes(p.callbackLast.method)?p.callbackLast.method:'UNKNOWN')+'_'+(/^[A-Z_]{1,50}$/.test(p.callbackLast.result||'')?p.callbackLast.result:'UNKNOWN'):'NONE'));
             if(p.error)console.log(label+'_ERROR='+(/^[A-Z_]{1,50}$/.test(p.error)?p.error:'UNKNOWN'));
           }
           const {pilot}=await api('payment-pilot');report(pilot,'BEFORE');
           if(pilot){try{report((await api('payment-pilot-query',{id:pilot.id})).pilot,'AFTER')}catch(e){console.log('QUERY_FAILED '+e.message)}}
           try{const d=await api('payment-diagnostic',{checked:true});console.log('MERCHANT_RSA_VERIFIED='+Boolean(d.signed&&d.merchantMatched))}catch(e){console.log('MERCHANT_CHECK_FAILED '+e.message)}
+          for(const method of ['GET','POST']){
+            const r=await fetch(base+'/pay/mengbai/pilot-notify',{method,...(method==='POST'?{headers:{'Content-Type':'application/x-www-form-urlencoded'},body:''}:{}),signal:AbortSignal.timeout(15000),redirect:'error'});
+            console.log('EMPTY_'+method+'_CALLBACK_HTTP='+r.status);
+            if(r.status!==400)throw Error('EMPTY_CALLBACK_NOT_REJECTED');
+          }
           console.log('NO_PAYMENT_CREATED_OR_CHARGED');
           JS
