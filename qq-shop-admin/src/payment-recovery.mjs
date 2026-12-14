@@ -46,3 +46,9 @@ export async function reconcileOwned(db,service,items,now=Date.now){
  }
  return false;
 }
+
+ // Local checkout expiry is not a provider closure. Preserve settlement and inventory until verified closure.
+ export const PAYMENT_WINDOW_MS=4*60*1000;
+ export function markExpiredPaymentRequests(db,now=Date.now()){
+  db.exec("INSERT OR IGNORE INTO payment_cancel_requests(order_id,requested) SELECT g.order_id,? FROM gateway_payments g JOIN shop_orders o ON o.id=g.order_id WHERE g.state IN ('creating','review','pending') AND o.status='pending' AND g.created<=?",now,now-PAYMENT_WINDOW_MS);
+ }

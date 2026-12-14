@@ -88,7 +88,7 @@ export async function customerReply(message,openid,{availabilityToken,requestTok
    if(d.state!=='pending'||!d.payUrl||d.cents!==selected.cents)return '订单正在核对中，请勿重复付款。请联系客服。';
    const u=new URL(d.payUrl);if(u.origin!=='https://pay.336sc.cn'||u.username||u.password||u.hash||u.search||!/^\/cashier\/[A-Za-z0-9_-]{1,64}$/.test(u.pathname))return '付款链接异常，请联系客服。';
    if(m)m.selected=null;
-   return '支付宝付款订单：\n'+selected.name+' · ¥'+(d.cents/100).toFixed(2)+'\n订单编号：'+d.requestId+'\n付款链接：'+u.href+'\n到账后请发送“我的订单”查询。未付款可发送“取消支付”。'+(deliveryEnabled?'确认到账后发送“领取卡密 '+d.requestId+'”。':'当前自动发卡尚未开放。');
+   return '支付宝付款订单：\n'+selected.name+' · ¥'+(d.cents/100).toFixed(2)+'\n订单编号：'+d.requestId+'\n付款链接：'+u.href+'\n到账后请发送“我的订单”查询。请在下单后4分钟内付款；超时系统申请取消。未付款也可发送“取消支付”。'+(deliveryEnabled?'确认到账后发送“领取卡密 '+d.requestId+'”。':'当前自动发卡尚未开放。');
   }catch{return '付款订单暂时无法确认，请勿重复付款，联系客服核对。';}
  }
  try{

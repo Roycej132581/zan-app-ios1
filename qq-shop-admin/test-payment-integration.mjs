@@ -9,7 +9,7 @@ import {initRequests,status} from './src/requests.mjs';
 import {initPayment,paymentService,paymentEnabled,gatewayOrder,paymentPaused,setPaymentPaused,paymentConfiguration,listGatewayPayments} from './src/payments.mjs';
 const catalog={variants:[{id:'monthly',name:'月卡',cents:500},{id:'yearly',name:'年卡',cents:4500}]};
 const input={openid:'buyer-A',sku:'monthly',cents:500};
-function fixture({enabled=true,createFailure=false,proofFailure=false,lookupStatus='1',lookupMismatch=false}={}){
+function fixture({enabled=true,createFailure=false,proofFailure=false,lookupStatus='1',lookupMismatch=false,now=Date.now}={}){
  const raw=new DatabaseSync(':memory:');
  const db={exec(q,...v){const stmt=raw.prepare(q);if(/^SELECT/i.test(q)){const rows=stmt.all(...v);return {toArray:()=>rows};}stmt.run(...v);return {toArray:()=>[]};}};
  const transaction=fn=>{raw.exec('BEGIN IMMEDIATE');try{const x=fn();raw.exec('COMMIT');return x;}catch(e){raw.exec('ROLLBACK');throw e;}};
@@ -19,7 +19,7 @@ function fixture({enabled=true,createFailure=false,proofFailure=false,lookupStat
  setup(db);initRequests(db);initPayment(db);
  let calls=0,verifications=0,accepting=true;
  const client={async createOrder(x){calls++;if(createFailure)throw Error('NETWORK');const tradeNo='trade-'+calls;return {...x,tradeNo,payUrl:'https://pay.336sc.cn/cashier/'+tradeNo};},async lookupOrder(expected){return {id:expected.id,cents:lookupMismatch?1:expected.cents,tradeNo:expected.tradeNo||'recovered-trade',status:lookupStatus};},async verifyPaidNotification(query,expected){verifications++;const p=new URLSearchParams(query);if(proofFailure||p.get('mockVerified')!=='yes')throw Error('INVALID_NOTIFICATION_SIGNATURE');return {...expected,provider:'mengbai-rsa-v2'};}};
- const svc=paymentService({db,transaction,catalog,key,client,enabled,accepting:()=>accepting});
+ const svc=paymentService({db,transaction,catalog,key,client,enabled,accepting:()=>accepting,now});
  return {raw,db,transaction,key,svc,pause:()=>{accepting=false},calls:()=>calls,verifications:()=>verifications,close:()=>raw.close()};
 }
 const query=x=>new URLSearchParams({out_trade_no:x.id,mockVerified:'yes'});
@@ -156,5 +156,36 @@ test('buyer cancellation is owner scoped, repeat safe, and preserves pending pay
  assert.equal(beginBuyerCancellation(f.db,{openid:'buyer-B'},f.key).state,'cancelled');
  assert.equal(status(f.db,'buyer-B',f.key)[0].state,'cancelled');
  assert.equal(archiveRequests(f.db,{id:r.id,checked:true}).archived,1);
+ }finally{f.close()}
+});
+
+import {markExpiredPaymentRequests,PAYMENT_WINDOW_MS} from './src/payment-recovery.mjs';
+test('four minute timeout prevents resending payment link, preserves inventory, and still accepts late verified settlement',async()=>{
+ let t=Date.now();
+ const f=fixture({lookupStatus:'0',now:()=>t});try{
+  const a=await f.svc.checkout(input);assert.ok(a.payUrl);
+  t+=PAYMENT_WINDOW_MS-1;
+  markExpiredPaymentRequests(f.db,t);
+  assert.equal((await f.svc.checkout(input)).payUrl,a.payUrl);
+  assert.equal(listGatewayPayments(f.db)[0].cancel_requested,null);
+  t++;
+  markExpiredPaymentRequests(f.db,t);
+  markExpiredPaymentRequests(f.db,t+1000);
+  assert.equal(listGatewayPayments(f.db)[0].cancel_requested,t);
+  assert.equal((await f.svc.checkout(input)).payUrl,undefined);
+  assert.equal(f.calls(),1);
+  assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
+  await f.svc.notify(query(a));
+  assert.equal(gatewayOrder(f.db,a.id).state,'paid');
+  assert.equal(status(f.db,input.openid,f.key)[0].order_status,'paid');
+ }finally{f.close()}
+});
+test('checkout enforces four minute local expiry even before scheduled worker runs',async()=>{
+ let t=Date.now();const f=fixture({now:()=>t});try{
+  const a=await f.svc.checkout(input);
+  t+=PAYMENT_WINDOW_MS;
+  assert.equal((await f.svc.checkout(input)).payUrl,undefined);
+  assert.equal(listGatewayPayments(f.db)[0].cancel_requested,t);
+  assert.equal(f.calls(),1);
  }finally{f.close()}
 });

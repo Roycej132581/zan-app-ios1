@@ -8,7 +8,7 @@ import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './supp
 import {initMonitor,record,overview} from './monitor.mjs';
 import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,paymentService} from './payments.mjs';
 import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck,pilotReleaseEvidence,releaseBlocker} from './payment-pilot.mjs';
-import {callbackParams,reconcileBatch,serialQueue,reconcileOwned} from './payment-recovery.mjs';
+import {callbackParams,reconcileBatch,serialQueue,reconcileOwned,markExpiredPaymentRequests} from './payment-recovery.mjs';
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
 const out=(d,status=200)=>Response.json(d,{status,headers});
 function validAuth(req,env){const a=Buffer.from(req.headers.get('Authorization')||''),b=Buffer.from('Bearer '+(env.SHOP_ADMIN_TOKEN||''));return a.length===b.length&&timingSafeEqual(a,b)}
@@ -44,6 +44,7 @@ export class Inventory extends DurableObject {
  }
  const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
  const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),enabled:true});
+ this.ctx.storage.transactionSync(()=>markExpiredPaymentRequests(this.sql));
  return out({ok:true,...await reconcileBatch(this.sql,service)});
  }
  if(p==='/payment-diagnostic'&&req.method==='POST'){
@@ -53,7 +54,7 @@ export class Inventory extends DurableObject {
  }catch(e){const allowed=['NOT_CONFIGURED','PAYMENT_HTTP_ERROR','INVALID_RESPONSE_SIGNATURE','PAYMENT_REJECTED','MERCHANT_MISMATCH','MERCHANT_KEY_INVALID','PLATFORM_KEY_INVALID','PAYMENT_SIGN_FAILED','PAYMENT_CANONICAL_FAILED','PAYMENT_RSA_IMPORT_FAILED','PAYMENT_RSA_OPERATION_FAILED','PAYMENT_SIGNATURE_ENCODING_FAILED','PAYMENT_NETWORK_FAILED','PAYMENT_NETWORK_TIMEOUT','PAYMENT_HTTP_REDIRECT','PAYMENT_HTTP_FORBIDDEN','PAYMENT_HTTP_RATE_LIMIT','PAYMENT_RESPONSE_FORMAT'];return out({error:allowed.includes(e.message)?e.message:'PAYMENT_DIAGNOSTIC_FAILED'},400);}
  }
  if(p==='/payment-config'&&req.method==='GET')return out({ok:true,...paymentConfiguration(this.env,this.sql),releaseEvidence:pilotReleaseEvidence(await pilotStatus(this.ctx.storage))});
- if(p==='/payment-orders'&&req.method==='GET')return out({ok:true,items:listGatewayPayments(this.sql)});
+ if(p==='/payment-orders'&&req.method==='GET')return out({ok:true,items:this.ctx.storage.transactionSync(()=>{markExpiredPaymentRequests(this.sql);return listGatewayPayments(this.sql);})});
  if(p==='/payment-control'&&req.method==='POST'){
  try{const raw=await req.text();if(raw.length>256)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);if(d.paused===false){
  const evidence=pilotReleaseEvidence(await pilotStatus(this.ctx.storage));

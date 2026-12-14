@@ -3,6 +3,7 @@ import {createHmac} from 'node:crypto';
 import {createPaymentClient,parseNotification} from './payment-mengbai-v2.mjs';
 import {submit,review} from './requests.mjs';
 import {confirmOrder} from './orders.mjs';
+import {PAYMENT_WINDOW_MS} from './payment-recovery.mjs';
 const one=(db,q,...v)=>db.exec(q,...v).toArray()[0];
 const fail=code=>{throw Error(code)};
 export function initPayment(db){
@@ -58,10 +59,15 @@ export function clientFor(env,{diagnostic=false,pilot=false}={}){
 }
 export function paymentService({db,transaction,catalog,key,client,enabled=false,accepting=()=>true,now=Date.now}){
  function gate(){if(!enabled)fail('PAYMENT_DISABLED');}
+ function currentCheckout(p){
+  if(['creating','review','pending'].includes(p.state)&&now()-p.created>=PAYMENT_WINDOW_MS)db.exec('INSERT OR IGNORE INTO payment_cancel_requests(order_id,requested) VALUES(?,?)',p.order_id,now());
+  if(one(db,'SELECT order_id FROM payment_cancel_requests WHERE order_id=?',p.order_id))return {...checkoutView({...p,pay_url:null}),state:'review'};
+  return checkoutView(p);
+ }
  async function checkout(data){
   gate();
   const {p,product,newOrder}=transaction(()=>{if(!accepting())fail('PAYMENT_PAUSED');return reserve(db,catalog,data,key,now);});
-  if(!newOrder){if(one(db,'SELECT order_id FROM payment_cancel_requests WHERE order_id=?',p.order_id))return {...checkoutView({...p,pay_url:null}),state:'review'};return checkoutView(p);}
+  if(!newOrder)return transaction(()=>currentCheckout(p));
   // Only the transaction winner can initiate the external order. Ambiguous failures never release inventory
   // or trigger a second creation. Operator must reconcile with the gateway before retry/cancel.
   try{
@@ -74,11 +80,11 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
     if(current.state!=='creating')fail('INVALID_STATUS');
     db.exec("UPDATE gateway_payments SET trade_no=?,pay_url=?,state='pending' WHERE order_id=?",x.tradeNo,u.href,p.order_id);
     const latest=gatewayOrder(db,p.order_id);
-    return one(db,'SELECT order_id FROM payment_cancel_requests WHERE order_id=?',p.order_id)?{...checkoutView({...latest,pay_url:null}),state:'review'}:checkoutView(latest);
+    return currentCheckout(latest);
    });
   }catch{
    transaction(()=>db.exec("UPDATE gateway_payments SET state='review' WHERE order_id=? AND state='creating'",p.order_id));
-   return checkoutView(gatewayOrder(db,p.order_id));
+   return transaction(()=>currentCheckout(gatewayOrder(db,p.order_id)));
   }
  }
  async function notify(query){
