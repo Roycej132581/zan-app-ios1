@@ -1,8 +1,5 @@
 name: Verify Niuniu shopping bot credentials and live gateway
 on:
-  push:
-    branches: [niuniu-qq-shop]
-    paths: ['.github/workflows/check-shopping-bot.yml','qq-shop/bot-menu.mjs','qq-shop/bot-menu.test.mjs','qq-shop/ws-probe.mjs']
   workflow_dispatch:
 permissions:
   contents: read
