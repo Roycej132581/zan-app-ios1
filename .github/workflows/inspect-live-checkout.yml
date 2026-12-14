@@ -23,12 +23,14 @@ jobs:
             return d;
           }
           const c=await get('payment-config');
+          const overview=await get('overview');
+          console.log('BOT_STATE='+ (overview.bot?.state||overview.runtime?.state||'SEE_RELEASE_EVIDENCE'));
           console.log('ACCEPTING='+c.accepting+' PAUSED='+c.paused+' DELIVERY='+c.deliveryEnabled);
           const d=await get('payment-orders');
           const rows=d.orders||d.items||[];
           console.log('PAYMENT_ORDER_COUNT='+rows.length);
           for(const row of rows.slice(0,5)){
-            console.log(JSON.stringify({cents:row.cents,state:row.state,orderStatus:row.order_status,hasTradeNo:!!row.trade_no,created:row.created,paid:!!row.paid_at}));
+            console.log(JSON.stringify({cents:row.cents,state:row.state,orderStatus:row.order_status,hasTradeNo:!!row.trade_no,created:row.created,paid:!!row.paid_at,cancelRequested:!!row.cancel_requested,createError:row.create_error,queryError:row.query_error}));
           }
           const target=rows.find(x=>x.created===1797244260068&&x.cents===500&&x.state==='review');
           if(target){
@@ -37,7 +39,7 @@ jobs:
             console.log('SIGNED_RECONCILE_HTTP='+r.status);
             console.log('SIGNED_RECONCILE_RESULT='+ (r.ok&&d.ok?d.state:typeof d.error==='string'&&/^[A-Z_]{1,50}$/.test(d.error)?d.error:'UNKNOWN'));
             const updated=(await get('payment-orders')).items.find(x=>x.order_id===target.order_id);
-            console.log('RECONCILED_STATE='+updated?.state+' HAS_TRADE_NO='+Boolean(updated?.trade_no));
+            console.log('RECONCILED_STATE='+updated?.state+' HAS_TRADE_NO='+Boolean(updated?.trade_no)+' QUERY_ERROR='+(updated?.query_error||'NONE'));
           }
           console.log('NO_NEW_ORDERS_OR_CHARGES_INITIATED');
           JS
