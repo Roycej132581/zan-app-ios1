@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {pilotStatus,pilotCreate,pilotQuery,pilotNotify} from './src/payment-pilot.mjs';
+const store=()=>{const m=new Map();return {get:async k=>m.get(k),put:async(k,v)=>m.set(k,structuredClone(v))}};
+test('isolated single-cent pilot only creates once, requires explicit acknowledgement, verifies query and callback',async()=>{
+ const s=store();let creates=0;
+ const client={createOrder:async x=>{creates++;assert.equal(x.cents,1);return {...x,tradeNo:'pilot-trade',payUrl:'https://pay.336sc.cn/cashier/pilot-trade'}},lookupOrder:async x=>({...x,status:'1'}),verifyPaidNotification:async(q,x)=>{if(!new URLSearchParams(q).has('mock'))throw Error('INVALID_SIGNATURE');return {...x,provider:'mengbai-rsa-v2'}}};
+ assert.equal(await pilotStatus(s),null);
+ await assert.rejects(()=>pilotCreate(s,client,{checked:true,cents:2}),/INVALID_INPUT/);
+ const p=await pilotCreate(s,client,{checked:true,cents:1});
+ assert.equal(p.state,'pending');assert.equal((await pilotCreate(s,client,{checked:true,cents:1})).id,p.id);assert.equal(creates,1);
+ await assert.rejects(()=>pilotNotify(s,client,new URLSearchParams({out_trade_no:'real-order'})),/ORDER_NOT_FOUND/);
+ await assert.rejects(()=>pilotNotify(s,client,new URLSearchParams({out_trade_no:p.id})),/INVALID_SIGNATURE/);
+ assert.equal((await pilotQuery(s,client,{id:p.id})).state,'paid');
+ const paid=await pilotNotify(s,client,new URLSearchParams({out_trade_no:p.id,mock:'yes'}));
+ assert.equal(paid.callbackVerified,true);assert.equal(paid.queryVerified,true);assert.equal(creates,1);
+});
+test('ambiguous provider failure never creates a second test order',async()=>{
+ const s=store();let n=0;const client={createOrder:async()=>{n++;throw Error('PAYMENT_NETWORK_FAILED')}};
+ const p=await pilotCreate(s,client,{checked:true,cents:1});assert.equal(p.state,'review');
+ assert.equal((await pilotCreate(s,client,{checked:true,cents:1})).id,p.id);assert.equal(n,1);
+});

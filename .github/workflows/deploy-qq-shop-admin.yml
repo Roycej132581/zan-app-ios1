@@ -70,12 +70,13 @@ jobs:
             if curl -fsS --max-time 15 "$url/health" -o "$tmp/health" && jq -e '.ok and .configured' "$tmp/health" >/dev/null && curl -fsS --max-time 15 "$url/" -o "$tmp/page" && grep -q '牛牛购物管理 V1.6' "$tmp/page"; then
               curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/payment-config" -o "$tmp/config"
               jq -e '.ok and (.accepting==false) and (.verified==false) and (.paused==true) and (.deliveryEnabled==false)' "$tmp/config" >/dev/null
-              for endpoint in stock orders requests payment-orders; do
+              for endpoint in stock orders requests payment-orders payment-pilot; do
                 curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/$endpoint" -o "$tmp/read"
                 jq -e '.ok' "$tmp/read" >/dev/null
               done
               [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url/api/payment-config")" == 401 ]]
               [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url/pay/mengbai/notify")" == 503 ]]
+              [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data '{}' "$url/api/payment-pilot-create")" == 401 ]]
               node --input-type=module <<'JS'
           import {createHmac} from 'node:crypto';
           const token=createHmac('sha256',process.env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-requests-v1').digest('hex');

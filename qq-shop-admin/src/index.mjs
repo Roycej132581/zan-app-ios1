@@ -7,6 +7,7 @@ import {initRequests,status,submit,listRequests,review,claim,delivered} from './
 import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './support.mjs';
 import {initMonitor,record,overview} from './monitor.mjs';
 import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,paymentService} from './payments.mjs';
+import {pilotStatus,pilotCreate,pilotQuery,pilotNotify} from './payment-pilot.mjs';
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
 const out=(d,status=200)=>Response.json(d,{status,headers});
 function validAuth(req,env){const a=Buffer.from(req.headers.get('Authorization')||''),b=Buffer.from('Bearer '+(env.SHOP_ADMIN_TOKEN||''));return a.length===b.length&&timingSafeEqual(a,b)}
@@ -16,6 +17,24 @@ export class Inventory extends DurableObject {
  stock(){const counts=Object.fromEntries(this.sql.exec('SELECT sku, COUNT(*) AS n FROM cards WHERE order_id IS NULL GROUP BY sku').toArray().map(x=>[x.sku,x.n]));return catalog.variants.map(v=>({...v,stock:counts[v.id]||0}));}
  async fetch(req){const p=new URL(req.url).pathname;if(p==='/availability'&&req.method==='GET')return out({ok:true,items:this.stock().map(({id,name,cents,stock})=>({id,name,cents,available:stock>0}))});if(p==='/stock'&&req.method==='GET')return out({ok:true,items:this.stock()});if(p==='/orders'&&req.method==='GET')return out({ok:true,orders:listOrders(this.sql)});
  if(p==='/overview'&&req.method==='GET')return out({ok:true,...overview(this.sql),deliveryEnabled:paymentConfiguration(this.env,this.sql).deliveryEnabled,paymentEnabled:paymentConfiguration(this.env,this.sql).accepting});
+ if(['/payment-pilot','/payment-pilot-create','/payment-pilot-query','/payment-pilot-notify'].includes(p)){
+ try{
+ if(p==='/payment-pilot'&&req.method==='GET')return out({ok:true,pilot:await pilotStatus(this.ctx.storage)});
+ // A dedicated storage transaction lock prevents duplicate external create calls.
+ if(paymentEnabled(this.env)||settlementEnabled(this.env))return out({error:'PILOT_DISABLED'},503);
+ const client=clientFor(this.env,{diagnostic:true,pilot:true});
+ if(p==='/payment-pilot-notify'&&req.method==='GET'){
+  const query=new URL(req.url).search;if(query.length>8192)return out({error:'TOO_LARGE'},413);
+  await this.ctx.blockConcurrencyWhile(()=>pilotNotify(this.ctx.storage,client,query));
+  return new Response('success',{headers:{...headers,'Content-Type':'text/plain'}});
+ }
+ if(req.method!=='POST'||p==='/payment-pilot')return out({error:'INVALID_INPUT'},400);
+ const raw=await req.text();if(raw.length>256)return out({error:'INVALID_INPUT'},400);
+ const d=JSON.parse(raw);
+ const pilot=await this.ctx.blockConcurrencyWhile(()=>p==='/payment-pilot-create'?pilotCreate(this.ctx.storage,client,d):p==='/payment-pilot-query'?pilotQuery(this.ctx.storage,client,d):Promise.reject(Error('INVALID_INPUT')));
+ return out({ok:true,pilot});
+ }catch(e){return out({error:typeof e.message==='string'&&/^[A-Z_]{1,50}$/.test(e.message)?e.message:'PILOT_FAILED'},400);}
+ }
  if(p==='/payment-diagnostic'&&req.method==='POST'){
  try{
  const raw=await req.text();if(raw.length>128||JSON.parse(raw).checked!==true)return out({error:'INVALID_INPUT'},400);
@@ -68,6 +87,10 @@ export class Inventory extends DurableObject {
  }
 }
 export default {async fetch(req,env){const p=new URL(req.url).pathname;if(p==='/'&&req.method==='GET')return new Response(html,{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});if(p==='/health'&&req.method==='GET')return out({ok:true,configured:typeof env.SHOP_ADMIN_TOKEN==='string'&&env.SHOP_ADMIN_TOKEN.length>=32&&/^[a-f0-9]{64}$/.test(env.SHOP_CARD_KEY||''),mode:'manual-orders',appid:'1906469503'});
+ if(p==='/pay/mengbai/pilot-notify'&&req.method==='GET'){
+ const search=new URL(req.url).search;if(search.length>8192)return out({error:'TOO_LARGE'},413);
+ const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch('https://internal/payment-pilot-notify'+search);
+ }
  if(p==='/pay/mengbai/notify'&&req.method==='GET'){
  if(!settlementEnabled(env))return out({error:'PAYMENT_DISABLED'},503);
  const search=new URL(req.url).search;if(search.length>8192)return out({error:'TOO_LARGE'},413);
@@ -95,7 +118,7 @@ export default {async fetch(req,env){const p=new URL(req.url).pathname;if(p==='/
  if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32)return out({error:'NOT_CONFIGURED'},503);
  const expected=Buffer.from('Bearer '+createHmac('sha256',env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-requests-v1').digest('hex'));const actual=Buffer.from(req.headers.get('Authorization')||'');if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return out({error:'UNAUTHORIZED'},401);
  const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch(new Request('https://internal'+(p==='/bot/request'?'/buyer-request':'/buyer-status'),{method:'POST',headers:{'Content-Type':'application/json'},body:req.body}));}
- if(!['/api/payment-diagnostic','/api/payment-config','/api/payment-orders','/api/payment-control','/api/payment-reconcile','/api/overview','/api/tickets','/api/ticket-answer','/api/requests','/api/request-review','/api/stock','/api/import','/api/orders','/api/order-create','/api/order-confirm','/api/order-cancel','/api/order-card','/api/order-sent'].includes(p))return out({error:'NOT_FOUND'},404);
+ if(!['/api/payment-pilot','/api/payment-pilot-create','/api/payment-pilot-query','/api/payment-diagnostic','/api/payment-config','/api/payment-orders','/api/payment-control','/api/payment-reconcile','/api/overview','/api/tickets','/api/ticket-answer','/api/requests','/api/request-review','/api/stock','/api/import','/api/orders','/api/order-create','/api/order-confirm','/api/order-cancel','/api/order-card','/api/order-sent'].includes(p))return out({error:'NOT_FOUND'},404);
  if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32||! /^[a-f0-9]{64}$/.test(env.SHOP_CARD_KEY||''))return out({error:'NOT_CONFIGURED'},503);
  if(!validAuth(req,env))return out({error:'UNAUTHORIZED'},401);
  const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch(new Request('https://internal'+p.slice(4),{method:req.method,headers:{'Content-Type':'application/json'},body:req.method==='POST'?req.body:undefined}));}};

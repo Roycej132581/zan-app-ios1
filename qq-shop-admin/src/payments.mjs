@@ -49,10 +49,10 @@ function reserve(db,catalog,{openid,sku,cents},key,now){
 function checkoutView(p){return {id:p.order_id,requestId:p.request_id,cents:p.cents,state:p.state,...(p.state==='pending'&&p.pay_url?{payUrl:p.pay_url}:{})}}
 export function settlementEnabled(env){return env.SHOP_PAYMENT_VERIFIED==='true'&&typeof env.SHOP_PAYMENT_PID==='string'&&!!env.SHOP_PAYMENT_PRIVATE_KEY&&!!env.SHOP_PAYMENT_PLATFORM_KEY;}
 export function paymentEnabled(env){return env.SHOP_PAYMENT_ENABLED==='true'&&settlementEnabled(env);}
-export function clientFor(env,{diagnostic=false}={}){
+export function clientFor(env,{diagnostic=false,pilot=false}={}){
  if(!diagnostic&&!settlementEnabled(env))fail('PAYMENT_DISABLED');
  if(diagnostic&&(!env.SHOP_PAYMENT_PID||!env.SHOP_PAYMENT_PRIVATE_KEY||!env.SHOP_PAYMENT_PLATFORM_KEY))fail('NOT_CONFIGURED');
- return createPaymentClient({pid:env.SHOP_PAYMENT_PID,merchantPrivateKey:env.SHOP_PAYMENT_PRIVATE_KEY,platformPublicKey:env.SHOP_PAYMENT_PLATFORM_KEY,callbackUrl:'https://niuniu-qq-shop-admin.roycej132.workers.dev/pay/mengbai/notify',enabled:true});
+ return createPaymentClient({pid:env.SHOP_PAYMENT_PID,merchantPrivateKey:env.SHOP_PAYMENT_PRIVATE_KEY,platformPublicKey:env.SHOP_PAYMENT_PLATFORM_KEY,callbackUrl:'https://niuniu-qq-shop-admin.roycej132.workers.dev/pay/mengbai/'+(pilot?'pilot-notify':'notify'),enabled:true});
 }
 export function paymentService({db,transaction,catalog,key,client,enabled=false,accepting=()=>true,now=Date.now}){
  function gate(){if(!enabled)fail('PAYMENT_DISABLED');}
