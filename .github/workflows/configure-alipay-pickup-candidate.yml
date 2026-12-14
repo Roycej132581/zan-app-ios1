@@ -1,0 +1,82 @@
+name: Configure isolated Alipay pickup candidate
+on:
+  push:
+    branches: [niuniu-qq-shop-group-alipay-pickup]
+    paths: ['.github/workflows/configure-alipay-pickup-candidate.yml']
+permissions:
+  contents: read
+concurrency:
+  group: niuniu-shop-pickup-release-check
+  cancel-in-progress: false
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    defaults:
+      run:
+        working-directory: qq-shop-admin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test test-*.mjs ../qq-shop/bot-*.test.mjs
+      - name: Attach dedicated site validation to a non-live Worker version
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          export CLOUDFLARE_API_TOKEN="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
+          export CLOUDFLARE_ACCOUNT_ID="$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
+          export PICKUP_ENV_FILE="$tmp/pickup.json"
+          live=https://niuniu-qq-shop-admin.roycej132.workers.dev
+          config() {
+            curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$live/api/payment-config" -o "$1"
+            jq -e '.ok and .accepting and .deliveryEnabled and (.paused==false)' "$1" >/dev/null
+          }
+          config "$tmp/before"
+          node --input-type=module <<'JS'
+          import {writeFileSync} from 'node:fs';
+          import {randomBytes} from 'node:crypto';
+          const account=process.env.CLOUDFLARE_ACCOUNT_ID;
+          if(!/^[a-f0-9]{32}$/i.test(account))throw Error('INVALID_ACCOUNT');
+          const host='niuniu-qq-shop-admin.roycej132.workers.dev',name='Niuniu shop pickup (production hostname)';
+          const url='https://api.cloudflare.com/client/v4/accounts/'+account+'/challenges/widgets';
+          async function cf(path,body){
+            const r=await fetch(url+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(15000)});
+            const d=await r.json();
+            if(!r.ok||!d.success)throw Error('TURNSTILE_HTTP_'+r.status);
+            return d.result;
+          }
+          const matches=[];
+          for(let page=1;page<=10;page++){
+            const list=await cf('?per_page=50&page='+page);
+            if(!Array.isArray(list))throw Error('INVALID_LIST');
+            matches.push(...list.filter(x=>x.name===name));
+            if(list.length<50)break;
+            if(page===10)throw Error('INCOMPLETE_WIDGET_LIST');
+          }
+          if(matches.length>1)throw Error('DUPLICATE_WIDGET');
+          let widget;
+          if(matches.length){
+            const id=matches[0].sitekey;
+            if(!/^[A-Za-z0-9_-]{10,100}$/.test(id||''))throw Error('INVALID_SITEKEY');
+            widget=await cf('/'+id);
+          }else widget=await cf('',{name,domains:[host],mode:'managed'});
+          if(widget.mode!=='managed'||!Array.isArray(widget.domains)||widget.domains.length!==1||widget.domains[0]!==host||!/^[A-Za-z0-9_-]{10,100}$/.test(widget.sitekey||'')||!/^[A-Za-z0-9_-]{10,120}$/.test(widget.secret||''))throw Error('WIDGET_CONFIGURATION_UNEXPECTED');
+          writeFileSync(process.env.PICKUP_ENV_FILE,JSON.stringify({SHOP_TURNSTILE_SITE_KEY:widget.sitekey,SHOP_TURNSTILE_SECRET:widget.secret,SHOP_WEB_INVITE_KEY:randomBytes(32).toString('hex'),SHOP_ALIPAY_RECEIPT_FIELD:'api_trade_no'}),{mode:0o600});
+          console.log(matches.length?'TURNSTILE_WIDGET_REUSED':'TURNSTILE_WIDGET_CREATED');
+          JS
+          npx --yes wrangler@4 versions upload --keep-vars --secrets-file "$PICKUP_ENV_FILE" --tag qq-alipay-pickup-configured --message "Prepare site validation and documented receipt mapping; no production traffic" --config wrangler.jsonc > "$tmp/upload" 2>&1 || { echo CANDIDATE_UPLOAD_FAILED; exit 1; }
+          grep -E '^(Worker Version ID: [a-f0-9-]+|Version ID: [a-f0-9-]+)$' "$tmp/upload"
+          config "$tmp/after"
+          code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$live/shop/pickup")"
+          echo "CURRENT_PRODUCTION_PICKUP_HTTP=$code"
+          echo CONFIGURED_VERSION_UPLOADED_WITHOUT_ROUTING
