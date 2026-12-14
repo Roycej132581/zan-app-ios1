@@ -80,11 +80,16 @@ export function createPaymentClient({pid,merchantPrivateKey,platformPublicKey,ca
   if(url.origin!==origin||url.username||url.password||url.hash||url.pathname!=='/cashier/'+encodeURIComponent(tradeNo)||url.search)fail('INVALID_CASHIER_URL');
   return {id,tradeNo,cents,payUrl:url.href};
  }
+ async function lookupOrder(expected){
+  const d=await call('/api/pay/query',{out_trade_no:orderId(expected.id),...(expected.tradeNo?{trade_no:orderId(expected.tradeNo)}:{})});
+  const tradeNo=orderId(d.trade_no);
+  matchOrder(d,{...expected,tradeNo:expected.tradeNo||tradeNo},merchant);
+  if(!['0','1'].includes(String(d.status)))fail('INVALID_PAYMENT_STATUS');
+  return {id:expected.id,tradeNo,cents:expected.cents,status:String(d.status)};
+ }
  async function queryPaid(expected){
-  const d=await call('/api/pay/query',{out_trade_no:orderId(expected.id),trade_no:orderId(expected.tradeNo)});
-  matchOrder(d,expected,merchant);
-  if(String(d.status)!=='1')return false;
-  return true;
+  if(!expected.tradeNo)fail('INVALID_ORDER_ID');
+  return (await lookupOrder(expected)).status==='1';
  }
  async function verifyPaidNotification(query,expected){
   if(!enabled)fail('PAYMENT_DISABLED');
@@ -96,5 +101,5 @@ export function createPaymentClient({pid,merchantPrivateKey,platformPublicKey,ca
   // This is proof only. Caller MUST atomically apply proof once using unique order/trade IDs.
   return {id:expected.id,tradeNo:expected.tradeNo,cents:expected.cents,provider:'mengbai-rsa-v2'};
  }
- return Object.freeze({createOrder,queryPaid,verifyPaidNotification});
+ return Object.freeze({createOrder,queryPaid,verifyPaidNotification,lookupOrder});
 }

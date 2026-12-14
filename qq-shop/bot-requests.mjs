@@ -71,11 +71,11 @@ export async function customerReply(message,openid,{availabilityToken,requestTok
   try{
    const r=await fetcher('https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/checkout',{method:'POST',headers:{Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify({openid,sku,cents:selected.cents}),redirect:'error',signal:AbortSignal.timeout(15000)});
    const d=await r.json();
-   if(!r.ok||!d.ok){if(d.error==='NO_STOCK')return '该商品暂时缺货。';if(d.error==='PRICE_CHANGED')return '商品价格已变更，请重新选择。';if(d.error==='EXISTING_REQUEST')return '已有未完成订单，请先查询我的订单或联系客服。';return '在线付款暂不可用，请勿付款。';}
+   if(!r.ok||!d.ok){if(d.error==='NO_STOCK')return '该商品暂时缺货。';if(d.error==='PRICE_CHANGED')return '商品价格已变更，请重新选择。';if(d.error==='PAYMENT_PAUSED'||d.error==='PAYMENT_DISABLED')return '在线付款暂时关闭，请勿提前付款。';if(d.error==='EXISTING_REQUEST')return '已有未完成订单，请先查询我的订单或联系客服。';return '在线付款暂不可用，请勿付款。';}
    if(d.state!=='pending'||!d.payUrl||d.cents!==selected.cents)return '订单正在核对中，请勿重复付款。请联系客服。';
    const u=new URL(d.payUrl);if(u.origin!=='https://pay.336sc.cn'||u.username||u.password||u.hash||u.search||!/^\/cashier\/[A-Za-z0-9_-]{1,64}$/.test(u.pathname))return '付款链接异常，请联系客服。';
    if(m)m.selected=null;
-   return '支付宝付款订单：\n'+selected.name+' · ¥'+(d.cents/100).toFixed(2)+'\n订单编号：'+d.requestId+'\n付款链接：'+u.href+'\n到账后请发送“我的订单”查询。当前自动发卡尚未开放。';
+   return '支付宝付款订单：\n'+selected.name+' · ¥'+(d.cents/100).toFixed(2)+'\n订单编号：'+d.requestId+'\n付款链接：'+u.href+'\n到账后请发送“我的订单”查询。'+(deliveryEnabled?'确认到账后发送“领取卡密 '+d.requestId+'”。':'当前自动发卡尚未开放。');
   }catch{return '付款订单暂时无法确认，请勿重复付款，联系客服核对。';}
  }
  try{
@@ -83,6 +83,6 @@ export async function customerReply(message,openid,{availabilityToken,requestTok
   const d=await r.json();if(!r.ok||!d.ok){if(d.error==='NO_STOCK')return '该套餐暂时缺货，未创建申请，请勿付款。';throw Error('REQUEST_FAILED');}
   const items=m?.items||[];
   if(!isStatus){if(m)m.selected=null;return '购买申请记录：\n'+format(d.item,items)+'\n这不是付款凭证，请勿提前付款。发送“我的订单”查看。';}
-  return (d.items.length?d.items.map(x=>format(x,items)).join('\n'):'暂无申请或订单。')+'\n请勿提前付款。';
+  return (d.items.length?d.items.map(x=>format(x,items)+(deliveryEnabled&&['paid','delivered'].includes(x.order_status)?'\n领取卡密 '+x.id:'')).join('\n'):'暂无申请或订单。')+'\n请勿提前付款。';
  }catch{return '申请服务暂时不可用，请稍后再查询，不要提前付款。';}
 }

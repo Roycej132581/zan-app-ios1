@@ -48,7 +48,9 @@ export async function supervise({signal,session=run,sleep=wait,log=console.log,c
 export function configuration(env){
  const secret=env.SHOP_QQ_BOT_SECRET?.trim(),availabilityToken=env.SHOP_BOT_AVAILABILITY_TOKEN?.trim(),requestToken=env.SHOP_BOT_REQUEST_TOKEN?.trim(),supportToken=env.SHOP_BOT_SUPPORT_TOKEN?.trim();
  if(!secret||![availabilityToken,requestToken,supportToken].every(t=>/^[a-f0-9]{64}$/.test(t||'')))throw Error('MISSING_RUNTIME_CONFIGURATION');
- // Never enable real fulfillment in this phase. No payment or card key needed by runtime.
- return {secret,...monitorReporter({token:env.SHOP_BOT_MONITOR_TOKEN,mode:'production'}),reply:(message,openid)=>customerReply(message,openid,{availabilityToken,requestToken,supportToken,paymentEnabled:env.SHOP_PAYMENT_ENABLED==='true',deliveryEnabled:false})};
+ // Separate scoped delivery token; no merchant or inventory encryption keys in bot runtime.
+ const deliveryToken=env.SHOP_BOT_DELIVERY_TOKEN?.trim();
+ const deliveryEnabled=env.SHOP_QQ_DELIVERY_ENABLED==='true'&&env.SHOP_PAYMENT_VERIFIED==='true'&&/^[a-f0-9]{64}$/.test(deliveryToken||'');
+ return {secret,...monitorReporter({token:env.SHOP_BOT_MONITOR_TOKEN,mode:'production'}),reply:(message,openid)=>customerReply(message,openid,{availabilityToken,requestToken,supportToken,paymentEnabled:env.SHOP_PAYMENT_ENABLED==='true'&&env.SHOP_PAYMENT_VERIFIED==='true',deliveryEnabled,deliveryToken})};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const stop=new AbortController();for(const s of ['SIGINT','SIGTERM'])process.once(s,()=>stop.abort());try{await supervise({signal:stop.signal,config:configuration(process.env)});}catch{console.error('Runtime configuration or supervision failed');process.exitCode=1;}}

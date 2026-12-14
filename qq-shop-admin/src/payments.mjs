@@ -7,6 +7,23 @@ const one=(db,q,...v)=>db.exec(q,...v).toArray()[0];
 const fail=code=>{throw Error(code)};
 export function initPayment(db){
  db.exec("CREATE TABLE IF NOT EXISTS gateway_payments(order_id TEXT PRIMARY KEY,request_id TEXT NOT NULL UNIQUE,trade_no TEXT UNIQUE,cents INTEGER NOT NULL,state TEXT NOT NULL,pay_url TEXT,created INTEGER NOT NULL,paid_at INTEGER)");
+ db.exec("CREATE TABLE IF NOT EXISTS payment_controls(id INTEGER PRIMARY KEY CHECK(id=1),paused INTEGER NOT NULL)");
+ db.exec("INSERT OR IGNORE INTO payment_controls(id,paused) VALUES(1,1)");
+}
+export function paymentPaused(db){return one(db,'SELECT paused FROM payment_controls WHERE id=1')?.paused!==0}
+export function paymentConfiguration(env,db){
+ const configured=typeof env.SHOP_PAYMENT_PID==='string'&&!!env.SHOP_PAYMENT_PRIVATE_KEY&&!!env.SHOP_PAYMENT_PLATFORM_KEY;
+ return {provider:'梦白聚合支付',protocol:'RSA V2',configured,verified:env.SHOP_PAYMENT_VERIFIED==='true',deploymentEnabled:env.SHOP_PAYMENT_ENABLED==='true',paused:paymentPaused(db),accepting:paymentEnabled(env)&&!paymentPaused(db),deliveryEnabled:env.SHOP_QQ_DELIVERY_ENABLED==='true'&&env.SHOP_PAYMENT_VERIFIED==='true'};
+}
+export function setPaymentPaused(db,env,data){
+ if(typeof data.paused!=='boolean'||data.checked!==true)fail('INVALID_INPUT');
+ if(!data.paused&&!paymentEnabled(env))fail('PAYMENT_NOT_VERIFIED');
+ if(!data.paused)clientFor(env); // Validate actual RSA configuration before allowing new orders.
+ db.exec('UPDATE payment_controls SET paused=? WHERE id=1',data.paused?1:0);
+ return paymentConfiguration(env,db);
+}
+export function listGatewayPayments(db){
+ return db.exec("SELECT g.order_id,g.request_id,g.trade_no,g.cents,g.state,g.created,g.paid_at,o.sku,o.status AS order_status FROM gateway_payments g JOIN shop_orders o ON o.id=g.order_id ORDER BY g.created DESC LIMIT 100").toArray();
 }
 export function gatewayOrder(db,id){return one(db,'SELECT * FROM gateway_payments WHERE order_id=?',id)}
 const active=(db,buyer)=>one(db,"SELECT r.id,r.sku,r.method,r.order_id,o.status FROM qq_requests r LEFT JOIN shop_orders o ON o.id=r.order_id WHERE r.buyer_key=? AND (r.state='requested' OR (r.state='accepted' AND o.status='pending')) ORDER BY r.created DESC LIMIT 1",buyer);
@@ -30,16 +47,17 @@ function reserve(db,catalog,{openid,sku,cents},key,now){
  return {p:gatewayOrder(db,o.order_id),product,newOrder:true};
 }
 function checkoutView(p){return {id:p.order_id,requestId:p.request_id,cents:p.cents,state:p.state,...(p.state==='pending'&&p.pay_url?{payUrl:p.pay_url}:{})}}
-export function paymentEnabled(env){return env.SHOP_PAYMENT_ENABLED==='true'&&env.SHOP_PAYMENT_VERIFIED==='true'&&typeof env.SHOP_PAYMENT_PID==='string'&&!!env.SHOP_PAYMENT_PRIVATE_KEY&&!!env.SHOP_PAYMENT_PLATFORM_KEY;}
+export function settlementEnabled(env){return env.SHOP_PAYMENT_VERIFIED==='true'&&typeof env.SHOP_PAYMENT_PID==='string'&&!!env.SHOP_PAYMENT_PRIVATE_KEY&&!!env.SHOP_PAYMENT_PLATFORM_KEY;}
+export function paymentEnabled(env){return env.SHOP_PAYMENT_ENABLED==='true'&&settlementEnabled(env);}
 export function clientFor(env){
- if(!paymentEnabled(env))fail('PAYMENT_DISABLED');
+ if(!settlementEnabled(env))fail('PAYMENT_DISABLED');
  return createPaymentClient({pid:env.SHOP_PAYMENT_PID,merchantPrivateKey:env.SHOP_PAYMENT_PRIVATE_KEY,platformPublicKey:env.SHOP_PAYMENT_PLATFORM_KEY,callbackUrl:'https://niuniu-qq-shop-admin.roycej132.workers.dev/pay/mengbai/notify',enabled:true});
 }
-export function paymentService({db,transaction,catalog,key,client,enabled=false,now=Date.now}){
+export function paymentService({db,transaction,catalog,key,client,enabled=false,accepting=()=>true,now=Date.now}){
  function gate(){if(!enabled)fail('PAYMENT_DISABLED');}
  async function checkout(data){
   gate();
-  const {p,product,newOrder}=transaction(()=>reserve(db,catalog,data,key,now));
+  const {p,product,newOrder}=transaction(()=>{if(!accepting())fail('PAYMENT_PAUSED');return reserve(db,catalog,data,key,now);});
   if(!newOrder)return checkoutView(p);
   // Only the transaction winner can initiate the external order. Ambiguous failures never release inventory
   // or trigger a second creation. Operator must reconcile with the gateway before retry/cancel.
@@ -74,5 +92,27 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
    return result;
   });
  }
- return {checkout,notify};
+ async function reconcile(id){
+  gate();
+  if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id))fail('INVALID_ORDER_ID');
+  const before=gatewayOrder(db,id);
+  if(!before||!['creating','review','pending','paid'].includes(before.state))fail('ORDER_NOT_FOUND');
+  // Only a signed gateway query may recover a missing platform trade ID or confirm funds.
+  const result=await client.lookupOrder({id,cents:before.cents,tradeNo:before.trade_no||undefined});
+  if(result.id!==id||result.cents!==before.cents||typeof result.tradeNo!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(result.tradeNo)||!['0','1'].includes(String(result.status)))fail('ORDER_MISMATCH');
+  return transaction(()=>{
+   const current=gatewayOrder(db,id);
+   if(!current||current.cents!==result.cents||(current.trade_no&&current.trade_no!==result.tradeNo))fail('ORDER_MISMATCH');
+   if(String(result.status)==='1'){
+    const o=confirmOrder(db,{id,method:'alipay',cents:current.cents,receipt:'mengbai:'+result.tradeNo,checked:true});
+    db.exec("UPDATE gateway_payments SET trade_no=?,state='paid',paid_at=COALESCE(paid_at,?) WHERE order_id=?",result.tradeNo,now(),id);
+    return {id,state:'paid',orderStatus:o.status};
+   }
+   // Unpaid does not mean closed; never release reservation or regenerate a payment link.
+   if(current.state==='paid')fail('ORDER_MISMATCH');
+   if(current.state!=='creating')db.exec("UPDATE gateway_payments SET trade_no=COALESCE(trade_no,?) WHERE order_id=?",result.tradeNo,id);
+   return {id,state:current.state,orderStatus:'pending'};
+  });
+ }
+ return {checkout,notify,reconcile};
 }
