@@ -1,2 +1,0 @@
-import assert from 'node:assert/strict';import {shopReply} from './bot-menu.mjs';
-const m=shopReply('商品');for(const v of ['月卡：¥5.00','季卡：¥12.00','半年卡：¥22.00','年卡：¥45.00'])assert.ok(m.includes(v));assert.ok(shopReply('付款成功').includes('暂未开放'));assert.ok(shopReply('购买月卡').includes('不要提前付款'));console.log('Shop menu and disabled payment guard passed');

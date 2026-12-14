@@ -1,0 +1,12 @@
+{
+  "name": "niuniu-qq-network-probe",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node probe.mjs"
+  }
+}
