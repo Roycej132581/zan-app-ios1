@@ -1,0 +1,54 @@
+name: Stage QQ Alipay pickup release without shifting traffic
+on:
+  push:
+    branches: [niuniu-qq-shop-group-alipay-pickup]
+    paths: ['.github/workflows/stage-qq-alipay-pickup.yml']
+permissions:
+  contents: read
+concurrency:
+  group: niuniu-shop-pickup-release-check
+  cancel-in-progress: false
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: qq-shop-admin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test test-*.mjs ../qq-shop/bot-*.test.mjs
+      - name: Record readiness and upload candidate without routing production traffic
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          export CLOUDFLARE_API_TOKEN="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
+          export CLOUDFLARE_ACCOUNT_ID="$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
+          [[ "$SHOP_ADMIN_TOKEN" =~ ^[A-Za-z0-9_-]{32,128}$ ]]
+          live=https://niuniu-qq-shop-admin.roycej132.workers.dev
+          config() {
+            curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$live/api/payment-config" -o "$1"
+            jq -e '.ok and (.accepting|type=="boolean") and (.deliveryEnabled|type=="boolean")' "$1" >/dev/null
+          }
+          config "$tmp/before"
+          jq -c '{accepting,paused,deliveryEnabled}' "$tmp/before"
+          npx --yes wrangler@4 secret list --config wrangler.jsonc > "$tmp/secret-names"
+          jq -e 'any(.[]; .name=="SHOP_ADMIN_TOKEN") and any(.[]; .name=="SHOP_CARD_KEY")' "$tmp/secret-names" >/dev/null
+          jq 'map(.name) | map(select(test("^SHOP_(WEB_(INVITE_KEY|PUBLIC_ENABLED|CHECKOUT_ENABLED|CLAIM_ENABLED)|ALIPAY_RECEIPT_(VERIFIED|FIELD)|TURNSTILE_(SITE_KEY|SECRET)|GROUP_PAID_REPLY_ENABLED)$")))' "$tmp/secret-names"
+          npx --yes wrangler@4 versions upload --keep-vars --tag qq-alipay-pickup-candidate --message "QQ pickup release candidate, no traffic change" --config wrangler.jsonc | tee "$tmp/upload"
+          config "$tmp/after"
+          jq -e --slurpfile before "$tmp/before" '(.accepting==$before[0].accepting) and (.paused==$before[0].paused) and (.verified==$before[0].verified) and (.deliveryEnabled==$before[0].deliveryEnabled)' "$tmp/after" >/dev/null
+          code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$live/shop/pickup")"
+          echo "CURRENT_PRODUCTION_PICKUP_HTTP=$code"
+          echo VERSION_UPLOADED_NO_TRAFFIC_CHANGE
