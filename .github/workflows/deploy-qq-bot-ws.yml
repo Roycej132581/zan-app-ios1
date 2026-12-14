@@ -1,0 +1,63 @@
+name: Deploy Xiaoniu WebSocket singleton
+on:
+  push:
+    branches: [niuniu-qq-bot-ws]
+    paths: ['qq-bot-ws/**','.github/workflows/deploy-qq-bot-ws.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: xiaoniu-ws-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: qq-bot-ws
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax check
+        run: node --check src/index.mjs
+      - name: Deploy without subscription changes and verify live gateway
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          QQ_BOT_SECRET: ${{ secrets.QQ_APP_SECRET }}
+        run: |
+          set -euo pipefail
+          export CLOUDFLARE_API_TOKEN="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
+          export CLOUDFLARE_ACCOUNT_ID="$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
+          secret="$(printf '%s' "$QQ_BOT_SECRET" | tr -d '[:space:]')"
+          test -n "$secret"
+          echo "::add-mask::$secret"
+          echo "::add-mask::$CLOUDFLARE_API_TOKEN"
+          continuous=false
+          if curl -fsS --max-time 15 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/subscriptions" -o /tmp/subscriptions.json; then
+            if jq -e '.success == true and (.result|type=="array") and any(.result[]; ((.rate_plan.id // "")|ascii_downcase|test("workers.*free|free.*workers"))) and (any(.result[]; ((.rate_plan.id // "")|ascii_downcase|test("workers.*paid|workers.*unlimited|workers.*bundled")))|not)' /tmp/subscriptions.json >/dev/null; then continuous=true; fi
+          fi
+          echo "Workers Free explicitly verified: $continuous"
+          npx --yes wrangler@4 deploy --config wrangler.jsonc --var RUN_CONTINUOUS:$continuous
+          printf '%s' "$secret" | npx --yes wrangler@4 secret put QQ_BOT_SECRET --config wrangler.jsonc
+          url=https://niuniu-qq-bot-xiaoniu-ws.roycej132.workers.dev
+          auth="Authorization: Bearer $secret"
+          if [ "$continuous" = false ]; then trap 'curl -fsS --max-time 15 -X POST -H "$auth" "$url/stop" >/dev/null || true' EXIT; fi
+          for i in 1 2 3 4 5; do
+            if curl -fsS --max-time 30 -X POST -H "$auth" "$url/start" -o /tmp/ws-start.json; then break; fi
+            sleep 3
+          done
+          for i in $(seq 1 12); do
+            if curl -fsS --max-time 10 -H "$auth" "$url/status" -o /tmp/ws-status.json && jq -e '.ready and .heartbeatConfirmed' /tmp/ws-status.json >/dev/null; then
+              cat /tmp/ws-status.json
+              echo "Cloudflare live gateway READY and heartbeat verified."
+              exit 0
+            fi
+            sleep 4
+          done
+          exit 1
