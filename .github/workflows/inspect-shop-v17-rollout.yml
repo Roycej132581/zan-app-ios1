@@ -1,0 +1,46 @@
+name: Inspect V1.7 rollout readiness without changes
+on:
+  push:
+    branches: [niuniu-qq-shop-v17-web]
+    paths: ['.github/workflows/inspect-shop-v17-rollout.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check live shop and WeChat binding presence (read only)
+        env:
+          SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          const base='https://niuniu-qq-shop-admin.roycej132.workers.dev';
+          const admin=process.env.SHOP_ADMIN_TOKEN?.trim();
+          const cf=process.env.CLOUDFLARE_API_TOKEN?.trim();
+          const account=process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+          const get=(url,token)=>fetch(url,{method:'GET',redirect:'error',headers:token?{Authorization:'Bearer '+token,'Cache-Control':'no-cache'}:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(20000)});
+          const tasks=[
+            ['PICKUP',async()=>{const r=await get(base+'/shop/pickup'); console.log('PICKUP_HTTP='+r.status); await r.body?.cancel();}],
+            ['SHOP',async()=>{
+              if(!admin)throw Error();
+              const r=await get(base+'/api/payment-config',admin), c=await r.json();
+              if(!r.ok||!c.ok)throw Error();
+              for(const k of ['accepting','paused','verified','deliveryEnabled','deploymentEnabled']) {
+                console.log('SHOP_'+k+'='+ (typeof c[k]==='boolean'?c[k]:'unavailable'));
+              }
+            }],
+            ['BINDINGS',async()=>{
+              if(!cf||!/^[a-f0-9]{32}$/i.test(account||''))throw Error();
+              const r=await get('https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/scripts/niuniu-qq-shop-admin/secrets',cf);
+              const d=await r.json();
+              if(!r.ok||!d.success||!Array.isArray(d.result))throw Error();
+              for(const name of ['SHOP_WECHAT_V1_KEY','SHOP_WECHAT_V1_PID','SHOP_WECHAT_V1_CALLBACK_URL','SHOP_WECHAT_V1_ENABLED','SHOP_WEB_INVITE_KEY']) {
+                console.log(name+'_SECRET_BINDING='+d.result.some(x=>x.name===name));
+              }
+            }]
+          ];
+          await Promise.all(tasks.map(async ([label,fn])=>{try{await fn();}catch{console.log(label+'_INSPECTION_FAILED');process.exitCode=1;}}));
+          JS
