@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync} from 'node:crypto';
-import {canonical,signFields,verifyFields,centsFromMoney,parseNotification,createPaymentClient} from './src/payment-mengbai-v2.mjs';
+import {canonical,signFields,verifyFields,signFieldsWeb,verifyFieldsWeb,centsFromMoney,parseNotification,createPaymentClient} from './src/payment-mengbai-v2.mjs';
 const keys=()=>generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs8',format:'pem'}});
 const merchant=keys(),platform=keys();
 const now=()=>1797236363000,timestamp='1797236363';
@@ -88,4 +88,13 @@ test('merchant diagnostic uses only read-only API and validates signed PID',asyn
  if(mismatch)await assert.rejects(()=>client.merchantCheck(),/MERCHANT_MISMATCH/);else assert.deepEqual(await client.merchantCheck(),{signed:true,merchantMatched:true});
  assert.equal(calls,1);
  }
+});
+
+test('Web Crypto RSA interoperates with Node signatures without accepting tampered payloads',async()=>{
+ const fields={...paid,sign_type:'RSA'};
+ const signature=await signFieldsWeb(fields,merchant.privateKey);
+ assert.ok(verifyFields({...fields,sign:signature},merchant.publicKey));
+ assert.ok(await verifyFieldsWeb(signed(fields),platform.publicKey));
+ assert.equal(await verifyFieldsWeb({...fields,sign:signature,money:'0.01'},merchant.publicKey),false);
+ assert.equal(await verifyFieldsWeb({...fields,sign:signature},platform.publicKey),false);
 });
