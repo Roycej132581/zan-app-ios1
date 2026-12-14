@@ -8,3 +8,5 @@ Payment images are loaded from a private runtime directory, with original-byte S
 
 
 Catalog: QQ等级加速 — 月卡 ¥5 / 季卡 ¥12 / 半年卡 ¥22 / 年卡 ¥45. Initial inventory is zero; ordering without stock is blocked. seedCatalog(shop) imports default prices only for missing SKUs. No service duration claim beyond user-specified tier names; real cards and authenticated bot delivery remain unconfigured.
+
+Private TXT import adapter: importCardText(shop, productId, text), one card per line, UTF-8, up to 5000 lines per batch, no card values in result. Global duplicate detection, independent stock. Trusted admin runtime only; actual admin UI/deployment and real stock still pending. Do not commit live card files or log card values.

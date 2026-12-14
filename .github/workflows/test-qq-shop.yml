@@ -21,3 +21,4 @@ jobs:
       - run: node qq-shop/payment-images.test.mjs
 
       - run: node qq-shop/catalog.test.mjs
+      - run: node qq-shop/card-import.test.mjs

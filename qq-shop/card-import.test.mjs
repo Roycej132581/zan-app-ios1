@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';import {randomBytes} from 'node:crypto';import {Shop} from './shop.mjs';import {seedCatalog} from './catalog.mjs';import {parseCardText,importCardText} from './card-import.mjs';
+const s=new Shop(':memory:',randomBytes(32));seedCatalog(s);
+assert.deepEqual(parseCardText('\uFEFF TEST-A\r\n\r\nTEST-B\n'),['TEST-A','TEST-B']);
+assert.deepEqual(importCardText(s,'qq-level-month','TEST-A\nTEST-B\nTEST-A'),{productId:'qq-level-month',submitted:3,imported:2,duplicates:1,stock:2});
+assert.equal(importCardText(s,'qq-level-quarter','TEST-A\nTEST-C').imported,1);
+assert.equal(importCardText(s,'qq-level-half-year','TEST-D').stock,1);
+assert.equal(importCardText(s,'qq-level-year','TEST-E').stock,1);
+assert.throws(()=>importCardText(s,'qq-level-year','TEST-F\nBAD\u0000VALUE'),/INVALID_CARD_LINES/);
+assert.equal(s.catalog().find(p=>p.id==='qq-level-year').stock,1);
+assert.throws(()=>importCardText(s,'unknown','TEST-Z'),/INVALID_PRODUCT/);
+assert.throws(()=>parseCardText(' \n'),/INVALID_CARD_LINES/);
+const o=s.order('buyer','qq-level-quarter','wechat');s.confirm(o.id,'wechat',1200,'test-receipt');assert.equal(s.delivery('buyer',o.id).card,'TEST-C');s.close();console.log('Four-tier TXT imports, global deduplication, atomic invalid-input rejection and tier delivery passed');
