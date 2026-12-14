@@ -21,14 +21,14 @@ async function refreshProbe(allowed=false){
  const {probes=[]}=await request('payment-probe'),root=$('probeInfo');root.replaceChildren();
  $('probeCreate').disabled=!allowed||!probes.some(x=>!x.probe);$('probeRefresh').disabled=!probes.some(x=>x.probe);
  for(const x of probes){const p=document.createElement('p'),v=x.probe;p.textContent=x.name+' ¥'+(x.cents/100).toFixed(2)+' · '+(!v?'尚未测试':(v.linkVerified&&v.queryVerified&&!v.error?'链接与查单通过':v.error||'待核对')+' · '+({creating:'创建中',review:'待核对',pending:'未付款',paid:'意外到账，请人工处理'}[v.state]||v.state));root.append(p);}
- $('probeRefresh').onclick=async()=>{try{for(const x of probes)if(x.probe)await request('payment-probe-query',{id:x.probe.id});await refreshProbe(allowed)}catch(e){payMsg(e.message)}};
- $('probeCreate').onclick=async()=>{if(!confirm('确认按当前商品价格创建尚未测试的独立未付款订单？不自动扣款或关单。'))return;$('probeCreate').disabled=true;try{for(const x of probes)if(!x.probe){await request('payment-probe-create',{checked:true,sku:x.sku,cents:x.cents});}await refreshProbe(allowed)}catch(e){payMsg(e.message);await refreshProbe(allowed).catch(()=>{})}};
+ $('probeRefresh').onclick=async()=>{try{for(const x of probes)if(x.probe)await request('payment-probe-query',{id:x.probe.id});await refreshPayment()}catch(e){payMsg(e.message)}};
+ $('probeCreate').onclick=async()=>{if(!confirm('确认按当前商品价格创建尚未测试的独立未付款订单？不自动扣款或关单。'))return;$('probeCreate').disabled=true;try{for(const x of probes)if(!x.probe){await request('payment-probe-create',{checked:true,sku:x.sku,cents:x.cents});}await refreshPayment()}catch(e){payMsg(e.message);await refreshPayment().catch(()=>{})}};
 }
 async function refreshPayment(){
  const d=await request('payment-config'),root=$('payConfig');root.replaceChildren();
- const fields=[['接口协议',d.protocol],['服务端密钥配置',d.configured?'已配置':'未配置'],['实付到账验证',d.releaseEvidence?.paid?'通过':'未通过'],['定时查单验证',d.releaseEvidence?.scheduled?'通过':'未通过'],['真实自动回调',d.releaseEvidence?.callback?'通过':'尚未验证'],['正式验证开关',d.verified?'开启':'关闭'],['部署开关',d.deploymentEnabled?'开启':'关闭'],['新付款订单',d.accepting?'开放':'暂停'],['QQ领取卡密',d.deliveryEnabled?'已配置':'关闭']];
+ const fields=[['接口协议',d.protocol],['服务端密钥配置',d.configured?'已配置':'未配置'],['全部商品金额验证',(d.catalogEvidence?.verified||0)+' / '+(d.catalogEvidence?.total||0)+(d.catalogEvidence?.ready?' 通过':' 未通过')],['实付到账验证',d.releaseEvidence?.paid?'通过':'未通过'],['定时查单验证',d.releaseEvidence?.scheduled?'通过':'未通过'],['真实自动回调',d.releaseEvidence?.callback?'通过':'尚未验证'],['正式验证开关',d.verified?'开启':'关闭'],['部署开关',d.deploymentEnabled?'开启':'关闭'],['新付款订单',d.accepting?'开放':'暂停'],['QQ领取卡密',d.deliveryEnabled?'已配置':'关闭']];
  for(const [k,v] of fields){const row=document.createElement('div');row.className='item';const a=document.createElement('span'),b=document.createElement('strong');a.textContent=k;b.textContent=v;row.append(a,b);root.append(row)}
- $('checkPay').disabled=!d.configured;$('pausePay').disabled=d.paused;$('resumePay').disabled=!d.paused||!d.configured||!d.verified||!d.deploymentEnabled||!d.deliveryEnabled||!d.releaseEvidence?.settlementEvidence;
+ $('checkPay').disabled=!d.configured;$('pausePay').disabled=d.paused;$('resumePay').disabled=!d.paused||!d.configured||!d.verified||!d.deploymentEnabled||!d.deliveryEnabled||!d.releaseEvidence?.settlementEvidence||!d.catalogEvidence?.ready;
  await refreshPilot(d.configured&&!d.verified&&!d.deploymentEnabled);
  await refreshProbe(d.configured&&d.verified&&d.paused&&!!d.releaseEvidence?.settlementEvidence);
  const data=await request('payment-orders'),list=$('payOrders');list.replaceChildren();const state={creating:'正在创建',review:'异常待核对',pending:'待付款',paid:'已到账',cancelled:'已取消'};

@@ -53,3 +53,10 @@ export async function probeNotify(storage,client,query,catalog){
  Object.assign(o,{tradeNo:x.tradeNo,state:'paid',queryVerified:true});delete o.error;
  await storage.put(slot,o);return view(o);
 }
+
+ // Current catalog must match signed, successfully queried probe evidence for every exact SKU and price.
+ export async function catalogReleaseEvidence(storage,catalog){
+  const rows=await probeList(storage,catalog);
+  const verified=rows.filter(r=>r.probe?.sku===r.sku&&r.probe.cents===r.cents&&r.probe.linkVerified===true&&r.probe.queryVerified===true&&!r.probe.error&&['pending','paid'].includes(r.probe.state)).length;
+  return {total:rows.length,verified,ready:rows.length>0&&verified===rows.length};
+ }

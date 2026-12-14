@@ -20,3 +20,18 @@ test('all catalog prices are isolated, catalog-derived, and callbacks route to t
  assert.equal(await probeOwns(s,{variants:[]},all[3].id),true);assert.equal((await probeNotify(s,client,new URLSearchParams({out_trade_no:all[3].id}),catalog)).state,'paid');
  assert.equal((await probeList(s,catalog))[0].probe.state,'pending');
 });
+
+import {catalogReleaseEvidence} from './src/payment-probe.mjs';
+test('release blocks untested products, modified amounts, and failed signed query evidence',async()=>{
+ const s=store(),p={id:'qq-level-month',name:'月卡',cents:500},catalog={variants:[p]},cfg={...opts,catalog};
+ const client={createOrder:async x=>({...x,tradeNo:'m',payUrl:'https://pay.336sc.cn/cashier/m'}),lookupOrder:async x=>({...x,status:'0'})};
+ assert.equal((await catalogReleaseEvidence(s,catalog)).ready,false);
+ const a=await probeCreate(s,client,{checked:true,cents:500},cfg);
+ assert.equal((await catalogReleaseEvidence(s,catalog)).ready,false);
+ await probeQuery(s,client,{id:a.id},catalog);
+ assert.deepEqual(await catalogReleaseEvidence(s,catalog),{total:1,verified:1,ready:true});
+ assert.equal((await catalogReleaseEvidence(s,{variants:[{...p,cents:600}]})).ready,false);
+ assert.equal((await catalogReleaseEvidence(s,{variants:[p,{id:'new',name:'新商品',cents:700}]})).ready,false);
+ await probeQuery(s,{lookupOrder:async x=>({...x,cents:1,status:'0'})},{id:a.id},catalog);
+ assert.equal((await catalogReleaseEvidence(s,catalog)).ready,false);
+});
