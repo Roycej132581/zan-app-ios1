@@ -1,0 +1,42 @@
+name: Inspect live payment pilot without creating orders
+on:
+  push:
+    branches: [niuniu-qq-shop]
+    paths: ['.github/workflows/inspect-shop-pilot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Inspect existing order and signed status only
+        env:
+          SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const base='https://niuniu-qq-shop-admin.roycej132.workers.dev';
+          async function api(path,data){
+            const r=await fetch(base+'/api/'+path,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+process.env.SHOP_ADMIN_TOKEN,'Content-Type':'application/json','Cache-Control':'no-cache'},...(data?{body:JSON.stringify(data)}:{}),signal:AbortSignal.timeout(20000),redirect:'error'});
+            const d=await r.json();
+            if(!r.ok||!d.ok)throw Error(path+' HTTP '+r.status+' '+(/^[A-Z_]{1,50}$/.test(d.error||'')?d.error:'UNKNOWN'));
+            return d;
+          }
+          const c=await api('payment-config');
+          console.log('PRODUCTION_ACCEPTING='+c.accepting+' DELIVERY_ENABLED='+c.deliveryEnabled+' PAUSED='+c.paused);
+          const o=await api('overview');
+          const bot=o.runtime?.find(x=>x.mode==='production');
+          console.log('BOT_STATE='+(['heartbeat','offline','stale','unverified'].includes(bot?.state)?bot.state:'unknown'));
+          function report(p,label){
+            if(!p){console.log(label+'_NO_ORDER');return}
+            console.log(label+'_STATE='+(['creating','review','pending','paid'].includes(p.state)?p.state:'unknown'));
+            console.log(label+'_AMOUNT_CENTS='+p.cents);
+            console.log(label+'_CALLBACK_VERIFIED='+p.callbackVerified+' QUERY_VERIFIED='+p.queryVerified);
+            if(p.error)console.log(label+'_ERROR='+(/^[A-Z_]{1,50}$/.test(p.error)?p.error:'UNKNOWN'));
+          }
+          const {pilot}=await api('payment-pilot');report(pilot,'BEFORE');
+          if(pilot){try{report((await api('payment-pilot-query',{id:pilot.id})).pilot,'AFTER')}catch(e){console.log('QUERY_FAILED '+e.message)}}
+          try{const d=await api('payment-diagnostic',{checked:true});console.log('MERCHANT_RSA_VERIFIED='+Boolean(d.signed&&d.merchantMatched))}catch(e){console.log('MERCHANT_CHECK_FAILED '+e.message)}
+          console.log('NO_PAYMENT_CREATED_OR_CHARGED');
+          JS
