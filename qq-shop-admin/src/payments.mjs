@@ -9,6 +9,7 @@ const fail=code=>{throw Error(code)};
 export function initPayment(db){
  db.exec("CREATE TABLE IF NOT EXISTS gateway_payments(order_id TEXT PRIMARY KEY,request_id TEXT NOT NULL UNIQUE,trade_no TEXT UNIQUE,cents INTEGER NOT NULL,state TEXT NOT NULL,pay_url TEXT,created INTEGER NOT NULL,paid_at INTEGER)");
  db.exec('CREATE TABLE IF NOT EXISTS payment_cancel_requests(order_id TEXT PRIMARY KEY,requested INTEGER NOT NULL)');
+ db.exec('CREATE TABLE IF NOT EXISTS payment_failures(order_id TEXT NOT NULL,stage TEXT NOT NULL,code TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(order_id,stage))');
  db.exec('CREATE TABLE IF NOT EXISTS payment_reconcile_checks(order_id TEXT PRIMARY KEY,checked INTEGER NOT NULL)');
  db.exec("CREATE TABLE IF NOT EXISTS payment_controls(id INTEGER PRIMARY KEY CHECK(id=1),paused INTEGER NOT NULL)");
  db.exec("INSERT OR IGNORE INTO payment_controls(id,paused) VALUES(1,1)");
@@ -25,8 +26,15 @@ export function setPaymentPaused(db,env,data){
  db.exec('UPDATE payment_controls SET paused=? WHERE id=1',data.paused?1:0);
  return paymentConfiguration(env,db);
 }
+const safePaymentError=e=>{
+ const code=e?.message;
+ return typeof code==='string'&&/^(PAYMENT_(?:NETWORK_TIMEOUT|NETWORK_FAILED|HTTP_REDIRECT|HTTP_FORBIDDEN|HTTP_RATE_LIMIT|HTTP_ERROR|RESPONSE_FORMAT|REJECTED|CANONICAL_FAILED|RSA_IMPORT_FAILED|RSA_OPERATION_FAILED|SIGNATURE_ENCODING_FAILED|SIGN_FAILED)|INVALID_(?:RESPONSE_SIGNATURE|PAYMENT_TYPE|CASHIER_URL|ORDER_ID|MONEY|PAYMENT_STATUS|FIELD)|ORDER_MISMATCH|MERCHANT_MISMATCH|INVALID_STATUS)$/.test(code)?code:'PAYMENT_FAILED';
+};
+function recordFailure(db,id,stage,e,now){
+ db.exec('INSERT INTO payment_failures(order_id,stage,code,updated) VALUES(?,?,?,?) ON CONFLICT(order_id,stage) DO UPDATE SET code=excluded.code,updated=excluded.updated',id,stage,safePaymentError(e),now());
+}
 export function listGatewayPayments(db){
- return db.exec("SELECT g.order_id,g.request_id,g.trade_no,g.cents,g.state,g.created,g.paid_at,o.sku,o.status AS order_status,c.requested AS cancel_requested FROM gateway_payments g JOIN shop_orders o ON o.id=g.order_id LEFT JOIN payment_cancel_requests c ON c.order_id=g.order_id ORDER BY g.created DESC LIMIT 100").toArray();
+ return db.exec("SELECT g.order_id,g.request_id,g.trade_no,g.cents,g.state,g.created,g.paid_at,o.sku,o.status AS order_status,c.requested AS cancel_requested,cf.code AS create_error,qf.code AS query_error FROM gateway_payments g JOIN shop_orders o ON o.id=g.order_id LEFT JOIN payment_cancel_requests c ON c.order_id=g.order_id LEFT JOIN payment_failures cf ON cf.order_id=g.order_id AND cf.stage='create' LEFT JOIN payment_failures qf ON qf.order_id=g.order_id AND qf.stage='query' ORDER BY g.created DESC LIMIT 100").toArray();
 }
 export function gatewayOrder(db,id){return one(db,'SELECT * FROM gateway_payments WHERE order_id=?',id)}
 const active=(db,buyer)=>one(db,"SELECT r.id,r.sku,r.method,r.order_id,o.status FROM qq_requests r LEFT JOIN shop_orders o ON o.id=r.order_id WHERE r.buyer_key=? AND (r.state='requested' OR (r.state='accepted' AND o.status='pending')) ORDER BY r.created DESC LIMIT 1",buyer);
@@ -82,8 +90,8 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
     const latest=gatewayOrder(db,p.order_id);
     return currentCheckout(latest);
    });
-  }catch{
-   transaction(()=>db.exec("UPDATE gateway_payments SET state='review' WHERE order_id=? AND state='creating'",p.order_id));
+  }catch(e){
+   transaction(()=>{db.exec("UPDATE gateway_payments SET state='review' WHERE order_id=? AND state='creating'",p.order_id);recordFailure(db,p.order_id,'create',e,now);});
    return transaction(()=>currentCheckout(gatewayOrder(db,p.order_id)));
   }
  }
@@ -108,11 +116,12 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
   const before=gatewayOrder(db,id);
   if(!before||!['creating','review','pending','paid'].includes(before.state))fail('ORDER_NOT_FOUND');
   // Only a signed gateway query may recover a missing platform trade ID or confirm funds.
-  const result=await client.lookupOrder({id,cents:before.cents,tradeNo:before.trade_no||undefined});
+  let result;try{result=await client.lookupOrder({id,cents:before.cents,tradeNo:before.trade_no||undefined});}catch(e){transaction(()=>recordFailure(db,id,'query',e,now));throw Error(safePaymentError(e));}
   if(result.id!==id||result.cents!==before.cents||typeof result.tradeNo!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(result.tradeNo)||!['0','1'].includes(String(result.status)))fail('ORDER_MISMATCH');
   return transaction(()=>{
    const current=gatewayOrder(db,id);
    if(!current||current.cents!==result.cents||(current.trade_no&&current.trade_no!==result.tradeNo))fail('ORDER_MISMATCH');
+   db.exec("DELETE FROM payment_failures WHERE order_id=? AND stage='query'",id);
    if(String(result.status)==='1'){
     const o=confirmOrder(db,{id,method:'alipay',cents:current.cents,receipt:'mengbai:'+result.tradeNo,checked:true});
     db.exec("UPDATE gateway_payments SET trade_no=?,state='paid',paid_at=COALESCE(paid_at,?) WHERE order_id=?",result.tradeNo,now(),id);

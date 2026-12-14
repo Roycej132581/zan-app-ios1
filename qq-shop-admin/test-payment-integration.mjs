@@ -9,7 +9,7 @@ import {initRequests,status} from './src/requests.mjs';
 import {initPayment,paymentService,paymentEnabled,gatewayOrder,paymentPaused,setPaymentPaused,paymentConfiguration,listGatewayPayments} from './src/payments.mjs';
 const catalog={variants:[{id:'monthly',name:'月卡',cents:500},{id:'yearly',name:'年卡',cents:4500}]};
 const input={openid:'buyer-A',sku:'monthly',cents:500};
-function fixture({enabled=true,createFailure=false,proofFailure=false,lookupStatus='1',lookupMismatch=false,now=Date.now}={}){
+function fixture({enabled=true,createFailure=false,proofFailure=false,lookupStatus='1',lookupMismatch=false,lookupFailure=false,now=Date.now}={}){
  const raw=new DatabaseSync(':memory:');
  const db={exec(q,...v){const stmt=raw.prepare(q);if(/^SELECT/i.test(q)){const rows=stmt.all(...v);return {toArray:()=>rows};}stmt.run(...v);return {toArray:()=>[]};}};
  const transaction=fn=>{raw.exec('BEGIN IMMEDIATE');try{const x=fn();raw.exec('COMMIT');return x;}catch(e){raw.exec('ROLLBACK');throw e;}};
@@ -18,7 +18,7 @@ function fixture({enabled=true,createFailure=false,proofFailure=false,lookupStat
  for(let i=0;i<2;i++){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',key,iv),body=Buffer.concat([c.update('MOCK-CARD-'+i),c.final()]);db.exec('INSERT INTO cards VALUES(?,?,?,?,NULL)','card-'+i,'monthly',Buffer.concat([iv,c.getAuthTag(),body]).toString('base64'),i);}
  setup(db);initRequests(db);initPayment(db);
  let calls=0,verifications=0,accepting=true;
- const client={async createOrder(x){calls++;if(createFailure)throw Error('NETWORK');const tradeNo='trade-'+calls;return {...x,tradeNo,payUrl:'https://pay.336sc.cn/cashier/'+tradeNo};},async lookupOrder(expected){return {id:expected.id,cents:lookupMismatch?1:expected.cents,tradeNo:expected.tradeNo||'recovered-trade',status:lookupStatus};},async verifyPaidNotification(query,expected){verifications++;const p=new URLSearchParams(query);if(proofFailure||p.get('mockVerified')!=='yes')throw Error('INVALID_NOTIFICATION_SIGNATURE');return {...expected,provider:'mengbai-rsa-v2'};}};
+ const client={async createOrder(x){calls++;if(createFailure)throw Error('NETWORK');const tradeNo='trade-'+calls;return {...x,tradeNo,payUrl:'https://pay.336sc.cn/cashier/'+tradeNo};},async lookupOrder(expected){if(lookupFailure)throw Error('PAYMENT_NETWORK_TIMEOUT');return {id:expected.id,cents:lookupMismatch?1:expected.cents,tradeNo:expected.tradeNo||'recovered-trade',status:lookupStatus};},async verifyPaidNotification(query,expected){verifications++;const p=new URLSearchParams(query);if(proofFailure||p.get('mockVerified')!=='yes')throw Error('INVALID_NOTIFICATION_SIGNATURE');return {...expected,provider:'mengbai-rsa-v2'};}};
  const svc=paymentService({db,transaction,catalog,key,client,enabled,accepting:()=>accepting,now});
  return {raw,db,transaction,key,svc,pause:()=>{accepting=false},calls:()=>calls,verifications:()=>verifications,close:()=>raw.close()};
 }
@@ -187,5 +187,18 @@ test('checkout enforces four minute local expiry even before scheduled worker ru
   assert.equal((await f.svc.checkout(input)).payUrl,undefined);
   assert.equal(listGatewayPayments(f.db)[0].cancel_requested,t);
   assert.equal(f.calls(),1);
+ }finally{f.close()}
+});
+
+test('gateway diagnostics retain only safe error classifications and never create a second order',async()=>{
+ const f=fixture({createFailure:true,lookupFailure:true});try{
+ const a=await f.svc.checkout(input);
+ await assert.rejects(()=>f.svc.reconcile(a.id),/PAYMENT_NETWORK_TIMEOUT/);
+ const row=listGatewayPayments(f.db)[0];
+ assert.equal(row.create_error,'PAYMENT_FAILED');
+ assert.equal(row.query_error,'PAYMENT_NETWORK_TIMEOUT');
+ assert.equal(row.state,'review');
+ assert.equal(f.calls(),1);
+ assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
  }finally{f.close()}
 });
