@@ -2,7 +2,8 @@ import {supportReply} from './bot-support.mjs';
 import {deliveryReply} from './bot-delivery.mjs';
 import {inventoryReply,readAvailability,renderInventory} from './bot-inventory.mjs';
 const skus={'月卡':'qq-level-month','季卡':'qq-level-quarter','半年卡':'qq-level-half-year','半年':'qq-level-half-year','年卡':'qq-level-year'};
-const methods={'微信':'wechat','支付宝':'alipay','QQ钱包':'qqwallet'};
+const methods={'支付宝':'alipay'};
+const unavailablePayment=/^(?:微信|QQ钱包|QQ支付|购买\s*.+?\s*(?:微信|QQ钱包|QQ支付))$/i;
 const names={'qq-level-month':'月卡','qq-level-quarter':'季卡','qq-level-half-year':'半年卡','qq-level-year':'年卡'};
 const states={requested:'待管理员审核',accepted:'已受理',rejected:'已拒绝',expired:'已过期',pending:'待付款（请勿提前付款）',paid:'已核实到账',delivered:'已发货',cancelled:'已取消'};
 const format=(x,items=[])=>[(items.find(v=>v.id===x.sku)?.name||names[x.sku]||x.sku)+' ¥'+(x.cents/100).toFixed(2),states[x.order_status||x.state]||'处理中','申请编号：'+x.id].join('｜');
@@ -14,8 +15,8 @@ function remember(id,items){
  while(menus.size>=maxMenus)menus.delete(menus.keys().next().value);
  menus.set(id,{items,until:Date.now()+ttl,selected:null});
 }
-const paymentHint='支持微信、支付宝、QQ钱包。当前仅登记申请，请勿付款。';
-function selection(item,paymentEnabled=false){return '已选择：'+item.name+' · ¥'+(item.cents/100).toFixed(2)+'\n请回复付款方式：支付宝 / 微信 / QQ钱包。\n'+ (paymentEnabled?'支付宝支持在线付款，其他方式暂仅登记申请。':paymentHint);}
+const paymentHint='仅支持支付宝。当前仅登记申请，请勿付款。';
+function selection(item,paymentEnabled=false){return '已选择：'+item.name+' · ¥'+(item.cents/100).toFixed(2)+'\n请回复付款方式：支付宝。\n'+ (paymentEnabled?'支付宝支持在线付款。':paymentHint);}
 function pick(m,value){
  if(!m)return null;
  if(/^[1-9][0-9]{0,2}$/.test(value))return m.items[Number(value)-1]||null;
@@ -27,10 +28,11 @@ export async function customerReply(message,openid,{availabilityToken,requestTok
  const claim=await deliveryReply(t,openid,{deliveryToken,fetcher,enabled:deliveryEnabled});if(claim!==null)return claim;
  const inv={token:availabilityToken,fetcher,onItems:items=>remember(openid,items)};
  const refresh=async()=>{try{const items=await readAvailability(inv);remember(openid,items);return renderInventory(items);}catch{return '商品列表暂时无法查询，请稍后回复“商品”。请勿提前付款。';}};
- const direct=/^购买\s*(.+?)\s*(微信|支付宝|QQ钱包)$/i.exec(t);
+ if(unavailablePayment.test(t))return '该支付方式暂未开放，请回复“支付宝”。';
+ const direct=/^购买\s*(.+?)\s*(支付宝)$/i.exec(t);
  const isStatus=/^(我的订单|订单|订单查询|我的申请)$/.test(t);
  const isMenu=/^(商品|套餐|价格|库存|菜单|购买)$/.test(t);
- if(isMenu){if(availabilityToken)return refresh();return '请选择套餐及付款方式。\n例如：购买 月卡 微信\n'+paymentHint+'\n发送“商品”查看套餐。';}
+ if(isMenu){if(availabilityToken)return refresh();return '请选择套餐及付款方式。\n例如：购买 月卡 支付宝\n'+paymentHint+'\n发送“商品”查看套餐。';}
  let sku,method,m=menuFor(openid),selected;
  if(direct){
   const value=direct[1].trim();
