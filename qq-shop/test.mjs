@@ -1,0 +1,7 @@
+import assert from 'node:assert/strict';import {Shop} from './shop.mjs';import {randomBytes} from 'node:crypto';
+const s=new Shop(':memory:',randomBytes(32));s.addProduct('demo','测试商品',100);assert.equal(s.importCards('demo',['TEST-CODE-ONE','TEST-CODE-ONE']),1);
+const a=s.order('user-a','demo','wechat'),b=s.order('user-b','demo','alipay'),c=s.order('user-c','demo','qqwallet');
+assert.equal(s.feedback('user-b',a.id),false);assert.equal(s.feedback('user-a',a.id),true);assert.equal(s.delivery('user-a',a.id),null);assert.throws(()=>s.confirm(a.id,'wechat',99,'receipt-1'));
+assert.equal(s.confirm(a.id,'wechat',100,'receipt-1').status,'allocated');assert.equal(s.confirm(a.id,'wechat',100,'receipt-1').status,'allocated');assert.equal(s.delivery('user-b',a.id),null);assert.equal(s.delivery('user-a',a.id).card,'TEST-CODE-ONE');assert.equal(s.markDelivered('user-a',a.id),true);
+assert.equal(s.confirm(b.id,'alipay',100,'receipt-2').status,'paid_wait_stock');s.importCards('demo',['TEST-CODE-TWO','TEST-CODE-THREE']);assert.equal(s.confirm(b.id,'alipay',100,'receipt-2').status,'allocated');assert.equal(s.confirm(c.id,'qqwallet',100,'receipt-3').status,'allocated');assert.notEqual(s.delivery('user-b',b.id).card,s.delivery('user-c',c.id).card);
+s.importCards('demo',['TEST-CODE-FOUR']);const d=s.order('user-d','demo','wechat');assert.throws(()=>s.confirm(d.id,'wechat',100,'receipt-1'));assert.equal(s.delivery('user-d',d.id),null);s.close();console.log('Three payment methods, manual confirmation, unique receipts, buyer isolation and stock allocation tests passed');
