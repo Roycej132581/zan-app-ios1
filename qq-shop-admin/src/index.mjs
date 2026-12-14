@@ -70,7 +70,7 @@ export class Inventory extends DurableObject {
  if(input.compareQuery!==true)return out({ok:true,...merchant});
  const pilot=await pilotStatus(this.ctx.storage);
  if(pilot?.state!=='paid'||!pilot.queryVerified||!pilot.tradeNo)return out({ok:true,...merchant,queryComparison:{available:false}});
- const inspect=async expected=>{try{const x=await client.lookupOrder(expected);return {verified:true,paid:x.status==='1'};}catch(e){const code=typeof e.message==='string'&&/^(PAYMENT_[A-Z_]{1,60}|INVALID_[A-Z_]{1,60}|ORDER_MISMATCH)$/.test(e.message)?e.message:'QUERY_FAILED';return {verified:false,error:code};}};
+ const inspect=async expected=>{try{const x=await client.lookupOrder(expected,{inspectReceipt:true});return {verified:true,paid:x.status==='1',receiptFields:x.receiptFields||[]};}catch(e){const code=typeof e.message==='string'&&/^(PAYMENT_[A-Z_]{1,60}|INVALID_[A-Z_]{1,60}|ORDER_MISMATCH)$/.test(e.message)?e.message:'QUERY_FAILED';return {verified:false,error:code};}};
  const expected={id:pilot.id,cents:pilot.cents};
  return out({ok:true,...merchant,queryComparison:{available:true,both:await inspect({...expected,tradeNo:pilot.tradeNo}),merchantOnly:await inspect(expected)}});
 
@@ -119,7 +119,7 @@ export class Inventory extends DurableObject {
  try{const raw=await req.text();if(raw.length>512)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);return out({ok:true,...this.ctx.storage.transactionSync(()=>archiveRequests(this.sql,d))});}catch(e){return out({error:['INVALID_INPUT','INVALID_STATUS'].includes(e.message)?e.message:'ARCHIVE_FAILED'},400);}
  }
  if(p==='/buyer-receipt-claim'&&req.method==='POST'){
-  if(!receiptConfigured(this.env)||!settlementEnabled(this.env)||this.env.SHOP_WEB_CLAIM_ENABLED!=='true')return out({error:'RECEIPT_UNAVAILABLE'},503);
+  if(!receiptConfigured(this.env)||!settlementEnabled(this.env)||this.env.SHOP_WEB_CLAIM_ENABLED!=='true'||this.env.SHOP_QQ_DELIVERY_ENABLED!=='true')return out({error:'RECEIPT_UNAVAILABLE'},503);
   try{const raw=await req.text();if(raw.length>1024)return out({error:'TOO_LARGE'},413);const d=JSON.parse(raw),key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
    const result=await receiptClaim({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),key,client:clientFor(this.env),openid:d.openid,receipt:d.receipt});return out({ok:true,...result});
   }catch(e){return out({error:['INVALID_INPUT','RECEIPT_NOT_READY','RECEIPT_RATE_LIMIT','RECEIPT_FIELD_UNAVAILABLE','RECEIPT_MISMATCH'].includes(e.message)?e.message:'RECEIPT_NOT_READY'},400);}
