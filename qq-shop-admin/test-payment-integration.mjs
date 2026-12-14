@@ -119,3 +119,23 @@ test('online cancellation request retains stock and prevents a new payment link;
  await assert.rejects(()=>f.svc.requestCancellation({id:a.id,checked:true}),/INVALID_STATUS/);
  }finally{f.close()}
 });
+
+import {archiveRequests,listRequests,submit,review} from './src/requests.mjs';
+import {cancelOrder} from './src/orders.mjs';
+test('archive only closed request display records, preserve pending online orders and stock',async()=>{
+ const f=fixture();try{
+ const a=await f.svc.checkout(input);
+ const r=submit(f.db,catalog,{openid:'buyer-B',sku:'monthly',method:'alipay'},f.key);
+ review(f.db,catalog,{id:r.id,action:'reject',checked:true});
+ assert.throws(()=>archiveRequests(f.db,{id:a.requestId,checked:true}),/INVALID_STATUS/);
+ assert.equal(archiveRequests(f.db,{allClosed:true,checked:true}).archived,1);
+ assert.equal(listRequests(f.db).length,1);
+ assert.equal(status(f.db,'buyer-B',f.key)[0].state,'rejected');
+ assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
+ const manual=submit(f.db,catalog,{openid:'buyer-C',sku:'monthly',method:'alipay'},f.key);
+ const o=review(f.db,catalog,{id:manual.id,action:'accept',checked:true});
+ cancelOrder(f.db,{id:o.order_id,checked:true});
+ assert.equal(archiveRequests(f.db,{id:manual.id,checked:true}).archived,1);
+ assert.equal(listRequests(f.db).length,1);
+ }finally{f.close()}
+});

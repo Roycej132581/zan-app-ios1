@@ -2,7 +2,7 @@ import {randomUUID,createHmac} from 'node:crypto';
 import {createOrder,getCard,markSent} from './orders.mjs';
 const one=(db,q,...v)=>db.exec(q,...v).toArray()[0];
 const bad=code=>{throw Error(code)};
-export function initRequests(db){db.exec("CREATE TABLE IF NOT EXISTS qq_requests(id TEXT PRIMARY KEY,buyer_key TEXT NOT NULL,sku TEXT NOT NULL,cents INTEGER NOT NULL,method TEXT NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,order_id TEXT UNIQUE)");db.exec("CREATE INDEX IF NOT EXISTS qq_requests_buyer ON qq_requests(buyer_key,created)");}
+export function initRequests(db){db.exec("CREATE TABLE IF NOT EXISTS qq_requests(id TEXT PRIMARY KEY,buyer_key TEXT NOT NULL,sku TEXT NOT NULL,cents INTEGER NOT NULL,method TEXT NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,order_id TEXT UNIQUE)");db.exec("CREATE INDEX IF NOT EXISTS qq_requests_buyer ON qq_requests(buyer_key,created)");db.exec("CREATE TABLE IF NOT EXISTS qq_request_archive(id TEXT PRIMARY KEY,archived INTEGER NOT NULL)");}
 const keyFor=(id,key)=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(id)?createHmac('sha256',key).update('buyer:'+id).digest('hex'):bad('INVALID_BUYER');
 const fields="r.id,r.sku,r.cents,r.method,r.created,r.state,r.order_id,o.status AS order_status";
 const join=" FROM qq_requests r LEFT JOIN shop_orders o ON r.order_id=o.id";
@@ -13,7 +13,16 @@ const existing=one(db,"SELECT "+fields+join+" WHERE r.buyer_key=? AND (r.state='
 if(!one(db,'SELECT id FROM cards WHERE sku=? AND order_id IS NULL LIMIT 1',sku.id))bad('NO_STOCK');
 if(one(db,"SELECT COUNT(*) AS n FROM qq_requests WHERE state='requested'").n>=100)bad('REQUEST_LIMIT');
 const id=randomUUID();db.exec("INSERT INTO qq_requests(id,buyer_key,sku,cents,method,created,state) VALUES(?,?,?,?,?,?,'requested')",id,k,sku.id,sku.cents,data.method,Date.now());return one(db,"SELECT "+fields+join+" WHERE r.id=?",id);}
-export function listRequests(db){expire(db);return db.exec("SELECT "+fields+join+" ORDER BY r.created DESC LIMIT 100").toArray();}
+const terminalRequest="(r.state IN ('rejected','expired') OR (r.state='accepted' AND o.status='cancelled'))";
+export function listRequests(db){expire(db);return db.exec("SELECT "+fields+join+" WHERE NOT EXISTS (SELECT 1 FROM qq_request_archive a WHERE a.id=r.id) ORDER BY r.created DESC LIMIT 100").toArray();}
+export function archiveRequests(db,data){
+ if(data?.checked!==true||!(data.allClosed===true||typeof data.id==='string'&&/^[a-f0-9-]{36}$/.test(data.id)))bad('INVALID_INPUT');
+ expire(db);
+ const rows=db.exec("SELECT r.id"+join+" WHERE "+terminalRequest+" AND NOT EXISTS (SELECT 1 FROM qq_request_archive a WHERE a.id=r.id)"+(data.allClosed===true?"":" AND r.id=?"),...(data.allClosed===true?[]:[data.id])).toArray();
+ if(data.allClosed!==true&&!rows.length)bad('INVALID_STATUS');
+ for(const row of rows)db.exec("INSERT OR IGNORE INTO qq_request_archive(id,archived) VALUES(?,?)",row.id,Date.now());
+ return {archived:rows.length};
+}
 export function review(db,catalog,data){expire(db);if(typeof data.id!=='string'||data.id.length>64||!['accept','reject'].includes(data.action)||data.checked!==true)bad('INVALID_INPUT');const r=one(db,'SELECT * FROM qq_requests WHERE id=?',data.id);if(!r||r.state!=='requested')bad('INVALID_STATUS');if(data.action==='reject'){db.exec("UPDATE qq_requests SET state='rejected' WHERE id=?",r.id);return {id:r.id,state:'rejected'};}const o=createOrder(db,catalog,{sku:r.sku,method:r.method,buyer:'QQ申请 '+r.id});db.exec("UPDATE qq_requests SET state='accepted',order_id=? WHERE id=?",o.id,r.id);return{id:r.id,state:'accepted',order_id:o.id};}
 
 // Only a trusted QQ transport provides openid; never accept identity from chat text.
