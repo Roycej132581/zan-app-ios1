@@ -1,4 +1,4 @@
-name: Reconcile existing checkout by signed provider query only
+name: Inspect live delivery evidence without new orders
 on:
   push:
     branches: [niuniu-qq-shop]
@@ -10,40 +10,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Read current configuration and recent payment states
+      - name: Read payment and delivery evidence without exposing customer data
         env:
           SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          const base='https://niuniu-qq-shop-admin.roycej132.workers.dev';
+          const base='https://niuniu-qq-shop-admin.roycej132.workers.dev/api/';
           async function get(p){
-            const r=await fetch(base+'/api/'+p,{headers:{Authorization:'Bearer '+process.env.SHOP_ADMIN_TOKEN,'Cache-Control':'no-cache'},redirect:'error',signal:AbortSignal.timeout(15000)});
+            const r=await fetch(base+p,{headers:{Authorization:'Bearer '+process.env.SHOP_ADMIN_TOKEN,'Cache-Control':'no-cache'},redirect:'error',signal:AbortSignal.timeout(15000)});
             const d=await r.json();
             if(!r.ok||!d.ok)throw Error(p+'_HTTP_'+r.status);
             return d;
           }
-          const c=await get('payment-config');
-          const overview=await get('overview');
+          const c=await get('payment-config'),test=(await get('payment-live-test')).test,rows=(await get('payment-orders')).items,stock=(await get('stock')).items,overview=await get('overview');
+          console.log('RELEASE_STATE='+JSON.stringify({paused:c.paused,accepting:c.accepting,deliveryEnabled:c.deliveryEnabled,catalogEvidence:c.catalogEvidence,releaseEvidence:c.releaseEvidence}));
           console.log('BOT_RUNTIME='+JSON.stringify((overview.runtime||[]).map(x=>({mode:x.mode,state:x.state}))));
-          const compare=await fetch(base+'/api/payment-diagnostic',{method:'POST',headers:{Authorization:'Bearer '+process.env.SHOP_ADMIN_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({checked:true,compareQuery:true}),redirect:'error',signal:AbortSignal.timeout(55000)});
-          const comp=await compare.json();
-          console.log('QUERY_COMPARISON='+JSON.stringify(comp.queryComparison||{available:false,error:comp.error||'OLD_DEPLOYMENT_RESPONSE'}));
-          console.log('BOT_STATE='+ (overview.bot?.state||overview.runtime?.state||'SEE_RELEASE_EVIDENCE'));
-          console.log('ACCEPTING='+c.accepting+' PAUSED='+c.paused+' DELIVERY='+c.deliveryEnabled);
-          const d=await get('payment-orders');
-          const rows=d.orders||d.items||[];
-          console.log('PAYMENT_ORDER_COUNT='+rows.length);
-          for(const row of rows.slice(0,5)){
-            console.log(JSON.stringify({cents:row.cents,state:row.state,orderStatus:row.order_status,hasTradeNo:!!row.trade_no,created:row.created,paid:!!row.paid_at,cancelRequested:!!row.cancel_requested,createError:row.create_error,queryError:row.query_error}));
-          }
-          const target=rows.find(x=>x.created===1797244260068&&x.cents===500&&x.state==='review');
-          if(target){
-            const r=await fetch(base+'/api/payment-reconcile',{method:'POST',headers:{Authorization:'Bearer '+process.env.SHOP_ADMIN_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({id:target.order_id}),redirect:'error',signal:AbortSignal.timeout(25000)});
-            const d=await r.json();
-            console.log('SIGNED_RECONCILE_HTTP='+r.status);
-            console.log('SIGNED_RECONCILE_RESULT='+ (r.ok&&d.ok?d.state:typeof d.error==='string'&&/^[A-Z_]{1,50}$/.test(d.error)?d.error:'UNKNOWN'));
-            const updated=(await get('payment-orders')).items.find(x=>x.order_id===target.order_id);
-            console.log('RECONCILED_STATE='+updated?.state+' HAS_TRADE_NO='+Boolean(updated?.trade_no)+' QUERY_ERROR='+(updated?.query_error||'NONE'));
-          }
-          console.log('NO_NEW_ORDERS_OR_CHARGES_INITIATED');
+          console.log('LIVE_TEST='+JSON.stringify(test?{active:test.active,hasOrder:!!test.order_id,cents:test.cents,orderStatus:test.orderStatus}:null));
+          const match=test?.order_id?rows.find(x=>x.order_id===test.order_id):null;
+          const summary=x=>({sku:x.sku,cents:x.cents,state:x.state,orderStatus:x.order_status,hasTradeNo:!!x.trade_no,paid:!!x.paid_at,createError:x.create_error,queryError:x.query_error});
+          console.log('LIVE_TEST_PAYMENT='+JSON.stringify(match?summary(match):null));
+          console.log('RECENT_PAYMENTS='+JSON.stringify(rows.slice(0,5).map(summary)));
+          console.log('CURRENT_STOCK='+JSON.stringify(stock.map(x=>({sku:x.id,stock:x.stock}))));
+          console.log('READ_ONLY_NO_NEW_ORDERS_OR_CHARGES');
           JS
