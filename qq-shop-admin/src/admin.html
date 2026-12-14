@@ -21,7 +21,7 @@ async function refreshPayment(){
  const d=await request('payment-config'),root=$('payConfig');root.replaceChildren();
  const fields=[['接口协议',d.protocol],['服务端密钥配置',d.configured?'已配置':'未配置'],['实付到账验证',d.releaseEvidence?.paid?'通过':'未通过'],['定时查单验证',d.releaseEvidence?.scheduled?'通过':'未通过'],['真实自动回调',d.releaseEvidence?.callback?'通过':'尚未验证'],['正式验证开关',d.verified?'开启':'关闭'],['部署开关',d.deploymentEnabled?'开启':'关闭'],['新付款订单',d.accepting?'开放':'暂停'],['QQ领取卡密',d.deliveryEnabled?'已配置':'关闭']];
  for(const [k,v] of fields){const row=document.createElement('div');row.className='item';const a=document.createElement('span'),b=document.createElement('strong');a.textContent=k;b.textContent=v;row.append(a,b);root.append(row)}
- $('checkPay').disabled=!d.configured;$('pausePay').disabled=d.paused;$('resumePay').disabled=!d.paused||!d.configured||!d.verified||!d.deploymentEnabled||!d.releaseEvidence?.settlementEvidence;
+ $('checkPay').disabled=!d.configured;$('pausePay').disabled=d.paused;$('resumePay').disabled=!d.paused||!d.configured||!d.verified||!d.deploymentEnabled||!d.deliveryEnabled||!d.releaseEvidence?.settlementEvidence;
  await refreshPilot(d.configured&&!d.verified&&!d.deploymentEnabled);
  const data=await request('payment-orders'),list=$('payOrders');list.replaceChildren();const state={creating:'正在创建',review:'异常待核对',pending:'待付款',paid:'已到账'};
  for(const o of data.items){const box=document.createElement('div');box.className='item';box.style.display='block';box.style.overflowWrap='anywhere';const p=document.createElement('p');p.textContent=(state[o.state]||o.state)+' · ¥'+(o.cents/100).toFixed(2)+' · '+o.order_id+(o.trade_no?' · '+o.trade_no:'');box.append(p);
@@ -30,7 +30,7 @@ async function refreshPayment(){
 }
 $('checkPay').onclick=async()=>{$('checkPay').disabled=true;try{const d=await request('payment-diagnostic',{checked:true});payMsg(d.signed&&d.merchantMatched?'商户签名和平台响应验签通过；未创建付款订单。':'接口验证未通过。')}catch(e){payMsg(e.message)}finally{$('checkPay').disabled=false}};
 $('refreshPay').onclick=async()=>{try{await refreshPayment()}catch(e){payMsg(e.message)}};
-for(const [id,paused] of [['pausePay',true],['resumePay',false]])$(id).onclick=async()=>{if(!confirm(paused?'暂停新付款？已生成订单仍可核对。':'确认已完成真实交易验证，允许创建新付款订单？'))return;$(id).disabled=true;try{await request('payment-control',{paused,checked:true});await refreshPayment();await refreshOverview();payMsg('设置已保存。')}catch(e){payMsg(e.message);await refreshPayment().catch(()=>{})}};
+for(const [id,paused] of [['pausePay',true],['resumePay',false]])$(id).onclick=async()=>{let acceptPollingFallback=false;if(!paused){const d=await request('payment-config');if(!d.releaseEvidence?.callback){acceptPollingFallback=confirm('真实支付回调尚未验证。已验证定时查单可确认到账，客户可能需要等待数分钟。确认接受此备用方式并开放真实付款？');if(!acceptPollingFallback)return;}else if(!confirm('确认允许客户创建真实付款订单？'))return;}else if(!confirm('暂停新付款？已生成订单仍可核对。'))return;$(id).disabled=true;try{await request('payment-control',{paused,checked:true,acceptPollingFallback});await refreshPayment();await refreshOverview();payMsg('设置已保存。')}catch(e){payMsg(e.message);await refreshPayment().catch(()=>{})}};
 const orderMsg=t=>$('orderResult').textContent=t;const methodNames={wechat:'微信',alipay:'支付宝',qqwallet:'QQ钱包'};const statuses={pending:'待付款',paid:'已核实到账',delivered:'已发货',cancelled:'已取消'};
 function clearCard(){$('deliveryCard').value='';$('deliveryCard').hidden=true;$('clearCard').hidden=true;}
 $('clearCard').onclick=clearCard;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck,pilotReleaseEvidence} from './src/payment-pilot.mjs';
+import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck,pilotReleaseEvidence,releaseBlocker} from './src/payment-pilot.mjs';
 const store=()=>{const m=new Map();return {get:async k=>m.get(k),put:async(k,v)=>m.set(k,structuredClone(v))}};
 test('isolated single-cent pilot only creates once, requires explicit acknowledgement, verifies query and callback',async()=>{
  const s=store();let creates=0;
@@ -40,4 +40,14 @@ test('release evidence requires paid and scheduled proof and never mislabels pol
  assert.equal(pilotReleaseEvidence(p).settlementEvidence,false);
  assert.deepEqual(pilotReleaseEvidence({...p,scheduledCheck:{verified:true}}),{paid:true,scheduled:true,callback:false,settlementEvidence:true});
  assert.equal(pilotReleaseEvidence({...p,cents:2,scheduledCheck:{verified:true}}).settlementEvidence,false);
+});
+
+test('production release requires paid pilot, delivery, fresh bot and explicit acceptance of polling fallback',()=>{
+ const e={settlementEvidence:true,callback:false},c={deliveryEnabled:true},b={state:'heartbeat'};
+ assert.equal(releaseBlocker(e,c,b,{}),'CALLBACK_OR_FALLBACK_ACK_REQUIRED');
+ assert.equal(releaseBlocker(e,c,b,{acceptPollingFallback:true}),null);
+ assert.equal(releaseBlocker({...e,callback:true},c,b,{}),null);
+ assert.equal(releaseBlocker(e,{deliveryEnabled:false},b,{acceptPollingFallback:true}),'DELIVERY_NOT_ENABLED');
+ assert.equal(releaseBlocker(e,c,{state:'stale'},{acceptPollingFallback:true}),'BOT_NOT_ONLINE');
+ assert.equal(releaseBlocker({settlementEvidence:false},c,b,{acceptPollingFallback:true}),'PILOT_EVIDENCE_REQUIRED');
 });

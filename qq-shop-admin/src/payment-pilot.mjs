@@ -70,3 +70,12 @@ export function pilotReleaseEvidence(p){
  const scheduled=paid&&p.scheduledCheck?.verified===true;
  return {paid:!!paid,scheduled:!!scheduled,callback:!!(paid&&p.callbackVerified===true),settlementEvidence:!!(paid&&scheduled)};
 }
+
+ // Explicit release acknowledgement is required if provider push remains unverified.
+ export function releaseBlocker(evidence,config,bot,input){
+  if(!evidence?.settlementEvidence)return 'PILOT_EVIDENCE_REQUIRED';
+  if(!config?.deliveryEnabled)return 'DELIVERY_NOT_ENABLED';
+  if(bot?.state!=='heartbeat')return 'BOT_NOT_ONLINE';
+  if(!evidence.callback&&input?.acceptPollingFallback!==true)return 'CALLBACK_OR_FALLBACK_ACK_REQUIRED';
+  return null;
+ }

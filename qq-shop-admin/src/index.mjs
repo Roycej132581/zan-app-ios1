@@ -7,7 +7,7 @@ import {initRequests,status,submit,listRequests,review,claim,delivered} from './
 import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './support.mjs';
 import {initMonitor,record,overview} from './monitor.mjs';
 import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,paymentService} from './payments.mjs';
-import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck,pilotReleaseEvidence} from './payment-pilot.mjs';
+import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck,pilotReleaseEvidence,releaseBlocker} from './payment-pilot.mjs';
 import {callbackParams,reconcileBatch,serialQueue,reconcileOwned} from './payment-recovery.mjs';
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
 const out=(d,status=200)=>Response.json(d,{status,headers});
@@ -22,7 +22,7 @@ export class Inventory extends DurableObject {
  try{
  if(p==='/payment-pilot'&&req.method==='GET')return out({ok:true,pilot:await pilotStatus(this.ctx.storage)});
  // Serialize pilot operations without resetting the Durable Object on a rejected notification.
- if(paymentEnabled(this.env)||settlementEnabled(this.env))return out({error:'PILOT_DISABLED'},503);
+ if(p==='/payment-pilot-create'&&(paymentEnabled(this.env)||settlementEnabled(this.env)))return out({error:'PILOT_DISABLED'},503);
  const client=clientFor(this.env,{diagnostic:true,pilot:true});
  if(p==='/payment-pilot-notify'&&req.method==='GET'){
   const query=new URL(req.url).search;if(query.length>8192)return out({error:'TOO_LARGE'},413);
@@ -55,7 +55,13 @@ export class Inventory extends DurableObject {
  if(p==='/payment-config'&&req.method==='GET')return out({ok:true,...paymentConfiguration(this.env,this.sql),releaseEvidence:pilotReleaseEvidence(await pilotStatus(this.ctx.storage))});
  if(p==='/payment-orders'&&req.method==='GET')return out({ok:true,items:listGatewayPayments(this.sql)});
  if(p==='/payment-control'&&req.method==='POST'){
- try{const raw=await req.text();if(raw.length>256)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);if(d.paused===false&&!pilotReleaseEvidence(await pilotStatus(this.ctx.storage)).settlementEvidence)return out({error:'PILOT_EVIDENCE_REQUIRED'},409);return out({ok:true,...this.ctx.storage.transactionSync(()=>setPaymentPaused(this.sql,this.env,d))});}catch{return out({error:'PAYMENT_CONTROL_REJECTED'},400);}
+ try{const raw=await req.text();if(raw.length>256)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);if(d.paused===false){
+ const evidence=pilotReleaseEvidence(await pilotStatus(this.ctx.storage));
+ const config=paymentConfiguration(this.env,this.sql);
+ const bot=overview(this.sql).runtime.find(x=>x.mode==='production');
+ const error=releaseBlocker(evidence,config,bot,d);
+ if(error)return out({error},409);
+ }return out({ok:true,...this.ctx.storage.transactionSync(()=>setPaymentPaused(this.sql,this.env,d))});}catch{return out({error:'PAYMENT_CONTROL_REJECTED'},400);}
  }
  if((p==='/buyer-checkout'&&req.method==='POST')||(p==='/payment-notify'&&req.method==='GET')||(p==='/payment-reconcile'&&req.method==='POST')){
  if(p==='/buyer-checkout'?!paymentEnabled(this.env):!settlementEnabled(this.env))return out({error:'PAYMENT_DISABLED'},503);
