@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>牛牛购物 · 查询订单和领卡</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef4fa;color:#18304b;font:16px/1.55 system-ui}main{max-width:590px;margin:auto;padding:24px 18px}
+section{background:white;border-radius:20px;padding:18px;margin:18px 0}h1{line-height:1.1;margin-top:8px}h2{font-size:19px}label,input{display:block}input{width:100%;margin:8px 0 14px;padding:12px;border:1px solid #a9bbca;border-radius:12px;font:inherit}
+button{min-height:44px;padding:10px 16px;border:0;border-radius:12px;background:#1762c2;color:white;font:inherit;cursor:pointer}button:disabled{opacity:.55;cursor:default}.secondary{background:#e7eff9;color:#18304b}a{color:#114f9c}article{border-top:1px solid #dce5ef;padding:8px 0 14px}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}#message{min-height:1.5em}#secret{font-family:monospace}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<p>牛牛购物</p><h1>查询订单和领卡</h1>
+<section aria-label="支付宝订单号提取">
+<p>打开支付宝「账单」→「交易详情」，复制交易订单号。用下单时的浏览器打开本页，直接粘贴订单号即可。换了浏览器，再补填私人提取 ID。</p>
+<form id="receiptForm" autocomplete="off">
+<label for="receipt">支付宝交易订单号</label>
+<input id="receipt" inputmode="numeric" type="text" maxlength="64" autocomplete="off" spellcheck="false" required placeholder="粘贴支付宝账单里的订单号">
+<details><summary>换了浏览器？补填私人提取 ID</summary>
+<label for="pickup">私人提取 ID（如需要）</label><input id="pickup" type="password" autocomplete="off" spellcheck="false" maxlength="150" placeholder="粘贴付款前保存的提取 ID"></details>
+<div class="row"><button id="claim" disabled type="submit">提取卡密</button><button id="clear" class="secondary" type="button">清除本页</button></div>
+</form>
+<p id="message" role="status" aria-live="polite">正在检查支付宝订单号提取是否开放…</p>
+<p>订单号、提取 ID 和卡密都不要发到 QQ 群。</p>
+</section>
+<section id="cardPanel" hidden aria-label="卡密">
+<h2>你的卡密</h2><label for="secret">请复制并保存</label><input id="secret" type="text" readonly autocomplete="off"><button id="copyCard" type="button">复制卡密</button>
+</section>
+<p><a href="/shop">返回商品页／用私人提取 ID 查单</a></p>
+</main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id), say=s=>{el('message').textContent=s};
+const validToken=t=>/^[a-f0-9]{64}\.[0-9]{13}\.[a-f0-9]{64}$/.test(t);
+const validId=t=>/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(t);
+let enabled=false, busy=false, generation=0;
+const errors={
+ UNAUTHORIZED:'请用下单时的浏览器打开，或补填原私人提取 ID。',
+ RECEIPT_NOT_READY:'订单还在核实到账，请稍后再试，不要重复付款。',
+ RECEIPT_MISMATCH:'这个支付宝订单号与本次购买不匹配。',
+ RECEIPT_FIELD_UNAVAILABLE:'本单暂不能使用支付宝订单号提取，请用原私人提取 ID 查单。',
+ RECEIPT_RATE_LIMIT:'请稍等 10 秒再试。', RECEIPT_UNAVAILABLE:'支付宝订单号提取暂未开放。'
+};
+async function api(path,data,token){
+ const headers={'Content-Type':'application/json'};if(token)headers.Authorization='Bearer '+token;
+ const r=await fetch('/shop/api/'+path,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers,body:JSON.stringify(data),signal:AbortSignal.timeout(15000)});
+ const d=await r.json();if(!r.ok||!d.ok)throw Error(errors[d.error]||'暂时无法提取，请稍后重试。');return d;
+}
+function clear(){
+ generation++;busy=false;el('receipt').value='';el('pickup').value='';
+ el('secret').value='';el('cardPanel').hidden=true;el('claim').disabled=!enabled;
+}
+el('clear').onclick=()=>{clear();say('已清除本页内容。');el('receipt').focus();};
+el('receiptForm').onsubmit=async e=>{
+ e.preventDefault();if(busy||!enabled)return;
+ const receipt=el('receipt').value.trim(),token=el('pickup').value.trim();
+ if(!/^[0-9]{16,64}$/.test(receipt)){say('请输入支付宝交易详情里的完整数字订单号。');return;}
+ if(token&&!validToken(token)){say('私人提取 ID 格式不对，请核对。');return;}
+ const attempt=++generation;busy=true;el('claim').disabled=true;el('secret').value='';el('cardPanel').hidden=true;say('正在核对支付宝到账…');
+ try{
+  const d=await api('receipt-claim',{receipt},token);
+  if(attempt!==generation)return;
+  if(!validId(d.requestId)||typeof d.card!=='string'||!d.card.trim()||d.card.length>4096)throw Error('暂时无法提取，请稍后重试。');
+  el('receipt').value='';el('pickup').value='';el('secret').value=d.card;el('cardPanel').hidden=false;
+  say('卡密已提取，请复制保存。');
+  try{await api('delivered',{id:d.requestId},token);}catch{}
+ }catch(e){if(attempt===generation)say(e.message);}
+ finally{if(attempt===generation){busy=false;el('claim').disabled=!enabled;}}
+};
+el('copyCard').onclick=async()=>{
+ if(el('cardPanel').hidden||!el('secret').value)return;
+ try{await navigator.clipboard.writeText(el('secret').value);say('已复制卡密。');}
+ catch{el('secret').focus();el('secret').select();say('已选中卡密，请手动复制。');}
+};
+window.addEventListener('pagehide',clear);
+(async()=>{try{
+ const r=await fetch('/shop/api/catalog',{cache:'no-store',redirect:'error'}), d=await r.json();
+ enabled=r.ok&&d.ok&&d.receiptEnabled===true;el('claim').disabled=!enabled;
+ say(enabled?'请粘贴支付宝交易订单号。':'支付宝订单号提取暂未开放。已有私人提取 ID 的买家可用下方链接查单。');
+ }catch{say('暂时无法连接，请稍后重试。');}})();
+</script></body></html>

@@ -1,7 +1,7 @@
 name: QQ shop V1.7 isolated storefront verification
 on:
   push:
-    branches: [niuniu-qq-shop-v17-web]
+    branches: [niuniu-qq-shop-v17-web, niuniu-qq-shop-group-alipay-pickup]
 permissions:
   contents: read
 jobs:

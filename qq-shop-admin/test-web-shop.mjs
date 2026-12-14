@@ -48,3 +48,40 @@ test('receipt route requires the private buyer session and validates bill number
  await route(req('/shop/api/receipt-claim',{receipt,openid:'victim'}));
  assert.deepEqual(calls.at(-1),{path:'/buyer-receipt-claim',data:{openid:verifyInvite(token,env,now).openid,receipt}});
 });
+
+test('standalone group-linked pickup uses receipt and original browser session, and clears card on page exit',async()=>{
+ const html=readFileSync(new URL('./src/shop-pickup.html',import.meta.url),'utf8');
+ const page=await route(new Request(origin+'/shop/pickup'),env,{pickupHtml:html});
+ assert.equal(page.status,200);
+ assert.equal(page.headers.get('Cache-Control'),'no-store');
+ assert.match(page.headers.get('X-Robots-Tag'),/noindex/);
+ const elements={},events={};
+ const history=[];
+ const elem=id=>elements[id]??={value:'',hidden:true,focus(){},select(){}};
+ const bill='20261214123456789012';
+ let copied='';
+ const fetcher=async(path,opt)=>{
+  history.push([path,opt]);
+  if(path.endsWith('/catalog'))return Response.json({ok:true,receiptEnabled:true});
+  if(path.endsWith('/receipt-claim'))return Response.json({ok:true,requestId:id,card:'DEMO-CARD'});
+  return Response.json({ok:true,requestId:id,status:'delivered'});
+ };
+ vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],{
+  document:{getElementById:elem},window:{addEventListener:(type,fn)=>{events[type]=fn;}},
+  navigator:{clipboard:{async writeText(x){copied=x;}}},AbortSignal,fetch:fetcher
+ });
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(elem('claim').disabled,false);
+ elem('receipt').value=bill;
+ await elem('receiptForm').onsubmit({preventDefault(){}});
+ assert.equal(elem('secret').value,'DEMO-CARD');
+ assert.deepEqual(JSON.parse(history[1][1].body),{receipt:bill});
+ assert.equal(history[1][1].credentials,'same-origin');
+ assert.equal(history[1][1].headers.Authorization,undefined);
+ assert.equal(history[2][0],'/shop/api/delivered');
+ await elem('copyCard').onclick();
+ assert.equal(copied,'DEMO-CARD');
+ events.pagehide();
+ assert.equal(elem('secret').value,'');
+ assert.equal(elem('cardPanel').hidden,true);
+});

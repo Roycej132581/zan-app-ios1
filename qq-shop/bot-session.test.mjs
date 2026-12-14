@@ -35,5 +35,8 @@ assert.match(await groupMenuReply('<@!123> 购买 1',webOptions),/\/shop\/start\
 assert.match(await groupMenuReply('购买 2',webOptions),/缺货/);
 assert.match(await groupMenuReply('购买 3',webOptions),/无效/);
 assert.doesNotMatch(await groupMenuReply('提取卡密 SUPER-SECRET',webOptions),/SUPER-SECRET/);
-assert.match(await groupMenuReply('提取卡密',webOptions),/订单提取ID/);
+assert.match(await groupMenuReply('提取卡密',webOptions),/支付宝交易订单号/);
+assert.match(await groupMenuReply('<@!123> 提卡',webOptions),/\/shop\/pickup/);
+assert.match(await groupMenuReply('购买',webOptions),/\/shop\/pickup/);
+assert.equal((await groupMenuReply('提卡 202612140000000000',webOptions)).includes('202612140000000000'),false);
 console.log('Public group menu and private pickup link routing passed');
