@@ -2,6 +2,8 @@ import {DurableObject} from 'cloudflare:workers';
 import {createCipheriv,createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import catalog from './catalog.json';
 import html from './admin.html';
+import storefront from './storefront.html';
+import {webRoute} from './web-shop.mjs';
 import {setup,listOrders,createOrder,confirmOrder,cancelOrder,getCard,markSent,inventoryCounts} from './orders.mjs';
 import {initRequests,status,submit,listRequests,archiveRequests,beginBuyerCancellation,saveBuyerContact,adminBuyerContact,review,claim,delivered} from './requests.mjs';
 import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './support.mjs';
@@ -95,15 +97,16 @@ export class Inventory extends DurableObject {
  if(d.acceptManualClosure!==true)return out({error:'MANUAL_CLOSURE_ACK_REQUIRED'},409);
  }return out({ok:true,...this.ctx.storage.transactionSync(()=>setPaymentPaused(this.sql,this.env,d))});}catch{return out({error:'PAYMENT_CONTROL_REJECTED'},400);}
  }
- if((p==='/buyer-checkout'&&req.method==='POST')||(p==='/payment-notify'&&req.method==='GET')||(['/payment-reconcile','/payment-cancel-request','/payment-finalize-unpaid'].includes(p)&&req.method==='POST')){
- if(p==='/buyer-checkout'?!paymentEnabled(this.env):!settlementEnabled(this.env))return out({error:'PAYMENT_DISABLED'},503);
+ if((['/buyer-checkout','/web-checkout'].includes(p)&&req.method==='POST')||(p==='/payment-notify'&&req.method==='GET')||(['/payment-reconcile','/payment-cancel-request','/payment-finalize-unpaid'].includes(p)&&req.method==='POST')){
+ if(['/buyer-checkout','/web-checkout'].includes(p)?!paymentEnabled(this.env):!settlementEnabled(this.env))return out({error:'PAYMENT_DISABLED'},503);
  try{
  const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
  const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),enabled:true,accepting:()=>paymentConfiguration(this.env,this.sql).accepting,allowLiveTest:p==='/buyer-checkout'});
  if(p==='/payment-notify'){const query=new URL(req.url).search;if(query.length>8192)return out({error:'TOO_LARGE'},413);if(await probeOwns(this.ctx.storage,catalog,new URLSearchParams(query).get('out_trade_no'))){await this.pilotQueue(()=>probeNotify(this.ctx.storage,clientFor(this.env),query,catalog));}else await service.notify(query);return new Response('success',{headers:{...headers,'Content-Type':'text/plain'}});}
  const raw=await req.text();if(raw.length>4096)return out({error:'TOO_LARGE'},413);
- const data=JSON.parse(raw);if(p==='/buyer-checkout'&&!(await catalogReleaseEvidence(this.ctx.storage,catalog)).ready)return out({error:'PAYMENT_PAUSED'},400);return out({ok:true,...(p==='/payment-finalize-unpaid'?await service.finalizeUnpaid(data):p==='/payment-cancel-request'?await service.requestCancellation(data):p==='/payment-reconcile'?await service.reconcile(data.id):await service.checkout(data))});
- }catch(e){return out({error:['PRICE_CHANGED','NO_STOCK','EXISTING_REQUEST','INVALID_BUYER','REQUEST_LIMIT','PAYMENT_PAUSED','ORDER_NOT_FOUND','ORDER_MISMATCH','INVALID_INPUT','INVALID_STATUS','CLOSURE_MISMATCH'].includes(e.message)?e.message:'PAYMENT_FAILED'},400);}
+ const data=JSON.parse(raw);if(['/buyer-checkout','/web-checkout'].includes(p)&&!(await catalogReleaseEvidence(this.ctx.storage,catalog)).ready)return out({error:'PAYMENT_PAUSED'},400);
+ if(p==='/web-checkout'&&(this.env.SHOP_WEB_CHECKOUT_ENABLED!=='true'||!paymentConfiguration(this.env,this.sql).accepting||!/^web_[a-f0-9]{64}$/.test(data.openid||'')))return out({error:'PAYMENT_PAUSED'},400);return out({ok:true,...(p==='/payment-finalize-unpaid'?await service.finalizeUnpaid(data):p==='/payment-cancel-request'?await service.requestCancellation(data):p==='/payment-reconcile'?await service.reconcile(data.id):await service.checkout(data))});
+ }catch(e){return out({error:['PRICE_CHANGED','NO_STOCK','EXISTING_REQUEST','INVALID_BUYER','REQUEST_LIMIT','PAYMENT_PAUSED','ORDER_NOT_FOUND','ORDER_MISMATCH','INVALID_INPUT','INVALID_STATUS','CLOSURE_MISMATCH','INVITE_USED'].includes(e.message)?e.message:'PAYMENT_FAILED'},400);}
  }
  if(p==='/runtime-report'&&req.method==='POST'){try{const raw=await req.text();if(raw.length>256)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);record(this.sql,d);return out({ok:true});}catch{return out({error:'INVALID_INPUT'},400);}}
  if(p==='/tickets'&&req.method==='GET')return out({ok:true,items:listTickets(this.sql)});
@@ -163,7 +166,12 @@ export class Inventory extends DurableObject {
 export default {async scheduled(event,env,ctx){
  const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));
  ctx.waitUntil(stub.fetch('https://internal/payment-reconcile-batch',{method:'POST'}).then(r=>{if(!r.ok)throw Error('RECONCILE_BATCH_FAILED')}));
- },async fetch(req,env){const p=new URL(req.url).pathname;if(p==='/'&&req.method==='GET')return new Response(html,{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});if(p==='/health'&&req.method==='GET')return out({ok:true,configured:typeof env.SHOP_ADMIN_TOKEN==='string'&&env.SHOP_ADMIN_TOKEN.length>=32&&/^[a-f0-9]{64}$/.test(env.SHOP_CARD_KEY||''),mode:'manual-orders',appid:'1906469503'});
+ },async fetch(req,env){const p=new URL(req.url).pathname;
+ if(p==='/shop'||p.startsWith('/shop/api/')||p==='/api/web-invite'){
+ const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));
+ return webRoute(req,env,{stub,html:storefront,headers,adminAuthorized:validAuth(req,env)});
+ }
+ if(p==='/'&&req.method==='GET')return new Response(html,{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});if(p==='/health'&&req.method==='GET')return out({ok:true,configured:typeof env.SHOP_ADMIN_TOKEN==='string'&&env.SHOP_ADMIN_TOKEN.length>=32&&/^[a-f0-9]{64}$/.test(env.SHOP_CARD_KEY||''),mode:'manual-orders',appid:'1906469503'});
  if(['/pay/mengbai/pilot-notify','/pay/mengbai/notify'].includes(p)&&['GET','POST'].includes(req.method)){
  try{
  const raw=await callbackParams(req);
