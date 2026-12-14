@@ -7,7 +7,7 @@ export async function readAvailability({token,fetcher=fetch}={}){
  return d.items.map(({id,name,cents,available})=>({id,name,cents,available}));
 }
 export function renderInventory(items,{paymentEnabled=false}={}){
- return ['QQ等级加速 · 商品菜单',...items.map((x,i)=>(i+1)+'. '+x.name+'：¥'+(x.cents/100).toFixed(2)+' · '+(x.available?'有库存':'暂时缺货')),items.length?'回复商品编号选择，例如：1。':'暂无商品。','回复“购买”刷新列表。',(paymentEnabled?'仅支持支付宝，以系统返回的付款链接为准。未付款可发送“取消支付”。':'暂未开放自助付款，请勿提前付款。')].join('\n');
+ return ['QQ等级加速 · 商品菜单',...items.map((x,i)=>(i+1)+'. '+x.name+'：¥'+(x.cents/100).toFixed(2)+' · '+(x.available?'有库存':'暂时缺货')),items.length?'回复商品编号选择，例如：1。':'暂无商品。','回复“购买”刷新列表。','可选：发送“登记QQ”登记售后联系方式。',(paymentEnabled?'仅支持支付宝，以系统返回的付款链接为准。未付款可发送“取消支付”。':'暂未开放自助付款，请勿提前付款。')].join('\n');
 }
 export async function inventoryReply(message,{token,fetcher=fetch,onItems=()=>{}}={}){
  const text=String(message||'').trim();

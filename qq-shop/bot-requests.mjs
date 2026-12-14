@@ -24,6 +24,18 @@ function pick(m,value){
 }
 export async function customerReply(message,openid,{availabilityToken,requestToken,deliveryToken,deliveryEnabled=false,paymentEnabled=false,supportToken,fetcher=fetch}={}){
  const t=String(message||'').trim();
+ const contact=/^登记QQ(?:\s+([1-9][0-9]{4,11}))?$/i.exec(t),remove=t==='删除QQ登记';
+ if(contact||remove){
+  if(contact&&!contact[1])return '可自愿登记本人QQ号供商家处理订单及售后，仅管理员可查看，不影响购买、付款及领卡。发送“登记QQ 你的QQ号码”即同意登记；发送“删除QQ登记”可撤回。无需提供密码或验证码。';
+  if(!requestToken||typeof openid!=='string')return '登记服务暂不可用。';
+  try{
+   const r=await fetcher('https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/contact',{method:'POST',headers:{Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify({openid,...(remove?{remove:true}:{qq:contact[1],consented:true})}),redirect:'error',signal:AbortSignal.timeout(5000)});
+   const d=await r.json();
+   if(!r.ok||!d.ok)return '登记操作暂未成功，请稍后重试。';
+   return remove?'已删除QQ登记，订单归属不受影响。':'已登记QQ号，仅用于订单及售后。回复“购买”继续，发送“删除QQ登记”可撤回。';
+  }catch{return '登记服务暂不可用。';}
+ }
+ if(/^登记QQ/i.test(t))return '请发送“登记QQ”查看登记说明，或按提示填写正确的QQ号。';
  const cancel=/^(?:取消支付|取消订单)(?:\s+([a-f0-9-]{36}))?$/.exec(t);
  if(cancel){
   if(!requestToken||typeof openid!=='string')return '取消服务暂不可用，请联系客服。';

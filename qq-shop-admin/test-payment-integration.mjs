@@ -222,3 +222,18 @@ test('administrator-confirmed nonexistent order can be closed and stock reused, 
  assert.equal(p.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
  }finally{p.close()}
 });
+
+import {saveBuyerContact,adminBuyerContact} from './src/requests.mjs';
+test('voluntary QQ contact encrypted and admin-only; withdrawal removes display',async()=>{
+ const f=fixture();try{
+ const a=await f.svc.checkout(input),b=await f.svc.checkout({...input,openid:'buyer-B'});
+ assert.throws(()=>saveBuyerContact(f.db,{openid:input.openid,qq:'123456789'},f.key),/INVALID_INPUT/);
+ assert.equal(saveBuyerContact(f.db,{openid:input.openid,qq:'123456789',consented:true},f.key).saved,true);
+ assert.equal(adminBuyerContact(f.db,{orderId:a.id},f.key),'123456789');
+ assert.equal(adminBuyerContact(f.db,{requestId:b.requestId},f.key),null);
+ assert.ok(!JSON.stringify(status(f.db,input.openid,f.key)).includes('123456789'));
+ assert.ok(!JSON.stringify(f.db.exec('SELECT cipher FROM qq_buyer_contact').toArray()).includes('123456789'));
+ assert.equal(saveBuyerContact(f.db,{openid:input.openid,remove:true},f.key).saved,false);
+ assert.equal(adminBuyerContact(f.db,{orderId:a.id},f.key),null);
+ }finally{f.close()}
+});

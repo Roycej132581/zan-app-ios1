@@ -2,3 +2,7 @@ import assert from 'node:assert/strict';import {customerReply} from './bot-reque
 let cancelled=0;const cancellation={requestToken:'scoped',fetcher:async(url,opts)=>{assert.ok(url.endsWith('/bot/cancel'));assert.deepEqual(JSON.parse(opts.body),{openid:'customer-A'});cancelled++;return Response.json({ok:true,state:'cancel_requested'})}};
 assert.match(await customerReply('取消支付','customer-A',cancellation),/取消处理中/);
 assert.equal(cancelled,1);
+
+assert.match(await customerReply('登记QQ','customer-A',opt),/自愿登记/);
+const contactOpt={requestToken:'scoped',fetcher:async(url,opts)=>{assert.ok(url.endsWith('/bot/contact'));const d=JSON.parse(opts.body);assert.equal(d.openid,'customer-A');assert.equal(d.qq,'123456789');assert.equal(d.consented,true);return Response.json({ok:true,saved:true})}};
+assert.match(await customerReply('登记QQ 123456789','customer-A',contactOpt),/已登记QQ号/);
