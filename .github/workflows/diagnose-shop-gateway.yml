@@ -1,0 +1,53 @@
+name: Diagnose shopping gateway on Cloudflare
+on:
+  push:
+    branches: [niuniu-qq-shop]
+    paths: ['qq-shop-diagnostic/**','.github/workflows/diagnose-shop-gateway.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: niuniu-shop-session
+  cancel-in-progress: false
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    defaults:
+      run:
+        working-directory: qq-shop-diagnostic
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check src/index.mjs
+      - name: Deploy isolated short-lived diagnostic and verify direct socket
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SHOP_QQ_BOT_SECRET: ${{ secrets.SHOP_QQ_BOT_SECRET }}
+          SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
+        run: |
+          set -euo pipefail
+          export CLOUDFLARE_API_TOKEN="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
+          export CLOUDFLARE_ACCOUNT_ID="$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
+          export DIAGNOSTIC_TOKEN="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+          echo "::add-mask::$DIAGNOSTIC_TOKEN"
+          npx --yes wrangler@4 deploy --config wrangler.jsonc
+          printf '%s' "$SHOP_QQ_BOT_SECRET" | npx --yes wrangler@4 secret put SHOP_QQ_BOT_SECRET --config wrangler.jsonc
+          printf '%s' "$DIAGNOSTIC_TOKEN" | npx --yes wrangler@4 secret put DIAGNOSTIC_TOKEN --config wrangler.jsonc
+          trap 'npx --yes wrangler@4 secret delete DIAGNOSTIC_TOKEN --config wrangler.jsonc --force >/dev/null 2>&1 || true; npx --yes wrangler@4 secret delete SHOP_QQ_BOT_SECRET --config wrangler.jsonc --force >/dev/null 2>&1 || true' EXIT
+          node --input-type=module <<'JS'
+          const b='https://api.bot.qq.com';
+          const t=await fetch(b+'/app/getAppAccessToken',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({appId:'1906469503',clientSecret:process.env.SHOP_QQ_BOT_SECRET}),redirect:'error',signal:AbortSignal.timeout(12000)});
+          const a=await t.json();if(!t.ok||typeof a.access_token!=='string')throw Error('Official token unavailable');
+          const g=await fetch(b+'/gateway/bot',{headers:{Authorization:'QQBot '+a.access_token},redirect:'error',signal:AbortSignal.timeout(12000)});const d=await g.json();if(!g.ok||typeof d.url!=='string')throw Error('Official gateway unavailable');
+          const url='https://niuniu-shop-gateway-diagnostic.roycej132.workers.dev';
+          const unauth=await fetch(url+'/probe',{method:'POST',body:'{}'});if(unauth.status!==401)throw Error('Diagnostic access not protected');
+          const r=await fetch(url+'/probe',{method:'POST',headers:{Authorization:'Bearer '+process.env.DIAGNOSTIC_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({gateway:d.url}),redirect:'error',signal:AbortSignal.timeout(50000)});
+          const result=await r.json();console.log('Cloudflare bounded gateway diagnostic:',JSON.stringify(result));
+          if(!result.ok)process.exitCode=1;
+          JS
