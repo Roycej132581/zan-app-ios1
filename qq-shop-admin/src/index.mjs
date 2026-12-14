@@ -2,7 +2,7 @@ import {DurableObject} from 'cloudflare:workers';
 import {createCipheriv,createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import catalog from './catalog.json';
 import html from './admin.html';
-import {setup,listOrders,createOrder,confirmOrder,cancelOrder,getCard,markSent} from './orders.mjs';
+import {setup,listOrders,createOrder,confirmOrder,cancelOrder,getCard,markSent,inventoryCounts} from './orders.mjs';
 import {initRequests,status,submit,listRequests,archiveRequests,beginBuyerCancellation,saveBuyerContact,adminBuyerContact,review,claim,delivered} from './requests.mjs';
 import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './support.mjs';
 import {initMonitor,record,overview} from './monitor.mjs';
@@ -16,7 +16,7 @@ function validAuth(req,env){const a=Buffer.from(req.headers.get('Authorization')
 function seal(v,key){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',key,iv),body=Buffer.concat([c.update(v,'utf8'),c.final()]);return Buffer.concat([iv,c.getAuthTag(),body]).toString('base64')}
 export class Inventory extends DurableObject {
  constructor(ctx,env){super(ctx,env);this.ctx=ctx;this.env=env;this.pilotQueue=serialQueue();this.sql=ctx.storage.sql;this.sql.exec('CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY,sku TEXT NOT NULL,cipher TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,created INTEGER NOT NULL,order_id TEXT UNIQUE)');setup(this.sql);initRequests(this.sql);setupSupport(this.sql);initMonitor(this.sql);initPayment(this.sql);}
- stock(){const counts=Object.fromEntries(this.sql.exec('SELECT sku, COUNT(*) AS n FROM cards WHERE order_id IS NULL GROUP BY sku').toArray().map(x=>[x.sku,x.n]));return catalog.variants.map(v=>({...v,stock:counts[v.id]||0}));}
+ stock(){return inventoryCounts(this.sql,catalog);}
  async fetch(req){const p=new URL(req.url).pathname;if(p==='/availability'&&req.method==='GET')return out({ok:true,items:this.stock().map(({id,name,cents,stock})=>({id,name,cents,available:stock>0}))});if(p==='/stock'&&req.method==='GET')return out({ok:true,items:this.stock()});if(p==='/orders'&&req.method==='GET')return out({ok:true,orders:listOrders(this.sql).map(o=>({...o,buyer_qq:adminBuyerContact(this.sql,{orderId:o.id},Buffer.from(this.env.SHOP_CARD_KEY||'','hex'))}))});
  if(p==='/overview'&&req.method==='GET')return out({ok:true,...overview(this.sql),deliveryEnabled:paymentConfiguration(this.env,this.sql).deliveryEnabled,paymentEnabled:paymentConfiguration(this.env,this.sql).accepting});
  if(['/payment-pilot','/payment-pilot-create','/payment-pilot-query','/payment-pilot-notify'].includes(p)){

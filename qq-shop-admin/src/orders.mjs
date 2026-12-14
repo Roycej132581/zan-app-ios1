@@ -16,3 +16,13 @@ export function confirmOrder(sql,data){const o=find(sql,data.id);const receipt=t
 export function cancelOrder(sql,data){const o=find(sql,data.id);if(data.checked!==true||o.status!=='pending')error('INVALID_STATUS');sql.exec('UPDATE cards SET order_id=NULL WHERE order_id=?',o.id);sql.exec("UPDATE shop_orders SET status='cancelled' WHERE id=?",o.id);return{id:o.id,status:'cancelled'};}
 export function getCard(sql,data,key){const o=find(sql,data.id);if(!['paid','delivered'].includes(o.status))error('NOT_PAID');const row=one(sql,'SELECT cipher FROM cards WHERE order_id=? AND sku=?',o.id,o.sku);if(!row)error('NO_STOCK');const b=Buffer.from(row.cipher,'base64');const d=createDecipheriv('aes-256-gcm',key,b.subarray(0,12));d.setAuthTag(b.subarray(12,28));return{id:o.id,card:Buffer.concat([d.update(b.subarray(28)),d.final()]).toString('utf8')};}
 export function markSent(sql,data){const o=find(sql,data.id);if(data.checked!==true||!['paid','delivered'].includes(o.status))error('INVALID_STATUS');sql.exec("UPDATE shop_orders SET status='delivered',delivered=COALESCE(delivered,?) WHERE id=?",Date.now(),o.id);return{id:o.id,status:'delivered'};}
+
+ // Count the actual card rows, not orders. A reserved card is removed from sellable stock once.
+ export function inventoryCounts(sql,catalog){
+  const rows=sql.exec("SELECT c.sku,COUNT(*) AS total,SUM(CASE WHEN c.order_id IS NULL THEN 1 ELSE 0 END) AS available,SUM(CASE WHEN o.status='pending' THEN 1 ELSE 0 END) AS reserved,SUM(CASE WHEN o.status='paid' THEN 1 ELSE 0 END) AS paid,SUM(CASE WHEN o.status='delivered' THEN 1 ELSE 0 END) AS delivered FROM cards c LEFT JOIN shop_orders o ON c.order_id=o.id AND c.sku=o.sku GROUP BY c.sku").toArray();
+  const counts=new Map(rows.map(r=>[r.sku,r]));
+  return catalog.variants.map(v=>{
+   const r=counts.get(v.id)||{},total=r.total||0,stock=r.available||0,reserved=r.reserved||0,paid=r.paid||0,delivered=r.delivered||0;
+   return {...v,stock,total,reserved,paid,delivered,anomaly:total-stock-reserved-paid-delivered};
+  });
+ }

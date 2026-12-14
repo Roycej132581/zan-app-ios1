@@ -340,3 +340,18 @@ test('real delivery release evidence requires paid matching order and exactly on
   assert.equal(liveDeliveryEvidence(f.db).ready,false);
  }finally{f.close()}
 });
+
+import {inventoryCounts} from './src/orders.mjs';
+test('inventory card counts decrease at reservation and never double-deduct on payment or delivery',async()=>{
+ const f=fixture();try{
+ const read=()=>inventoryCounts(f.db,catalog).find(x=>x.id==='monthly');
+ assert.deepEqual([read().total,read().stock,read().reserved,read().paid,read().delivered,read().anomaly],[2,2,0,0,0,0]);
+ const a=await f.svc.checkout(input);
+ assert.deepEqual([read().total,read().stock,read().reserved,read().paid,read().delivered],[2,1,1,0,0]);
+ await f.svc.notify(query(a));
+ assert.deepEqual([read().stock,read().reserved,read().paid,read().delivered],[1,0,1,0]);
+ delivered(f.db,{id:a.requestId,openid:input.openid},f.key);
+ await f.svc.notify(query(a));delivered(f.db,{id:a.requestId,openid:input.openid},f.key);
+ assert.deepEqual([read().total,read().stock,read().reserved,read().paid,read().delivered,read().anomaly],[2,1,0,0,1,0]);
+ }finally{f.close()}
+});
