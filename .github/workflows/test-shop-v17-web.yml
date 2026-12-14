@@ -1,0 +1,23 @@
+name: QQ shop V1.7 isolated storefront verification
+on:
+  push:
+    branches: [niuniu-qq-shop-v17-web]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check qq-shop-admin/src/index.mjs
+      - run: node --test qq-shop-admin/test-*.mjs
+      - run: node --test qq-shop/bot-*.test.mjs
+      - name: Compile Worker without deployment
+        working-directory: qq-shop-admin
+        run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/shop-v17-bundle --config wrangler.jsonc
