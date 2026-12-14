@@ -67,12 +67,25 @@ jobs:
           npx --yes wrangler@4 deploy --dry-run --outdir "$tmp/bundle" --config wrangler.jsonc
           npx --yes wrangler@4 deploy --keep-vars --config wrangler.jsonc
           for i in 1 2 3 4 5; do
-            if curl -fsS --max-time 15 "$url/health" -o "$tmp/health" && jq -e '.ok and .configured' "$tmp/health" >/dev/null && curl -fsS --max-time 15 "$url/" -o "$tmp/page" && grep -q '牛牛购物管理 V1.6' "$tmp/page"; then
+            if curl -fsS --max-time 15 "$url/health" -o "$tmp/health" && jq -e '.ok and .configured' "$tmp/health" >/dev/null && curl -fsS --max-time 15 "$url/" -o "$tmp/page" && grep -q '牛牛购物管理 V1.6' "$tmp/page" && grep -q 'id="pilotCreate"' "$tmp/page"; then
               curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/payment-config" -o "$tmp/config"
               jq -e '.ok and (.accepting==false) and (.verified==false) and (.paused==true) and (.deliveryEnabled==false)' "$tmp/config" >/dev/null
               for endpoint in stock orders requests payment-orders payment-pilot; do
-                curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/$endpoint" -o "$tmp/read"
-                jq -e '.ok' "$tmp/read" >/dev/null
+                ready=false
+                for attempt in 1 2 3 4 5; do
+                  code="$(curl -sS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" -H 'Cache-Control: no-cache' "$url/api/$endpoint" -o "$tmp/read" -w '%{http_code}' || true)"
+                  echo "READINESS_${endpoint}_HTTP_${code}_ATTEMPT_${attempt}"
+                  if [[ "$code" == 200 ]] && jq -e '.ok' "$tmp/read" >/dev/null; then
+                    if [[ "$endpoint" == payment-pilot ]]; then
+                      jq -e 'has("pilot")' "$tmp/read" >/dev/null
+                    fi
+                    ready=true
+                    break
+                  fi
+                  if [[ "$code" != 404 && "$code" != 503 && "$code" != 000 ]]; then break; fi
+                  sleep 3
+                done
+                [[ "$ready" == true ]]
               done
               [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url/api/payment-config")" == 401 ]]
               [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url/pay/mengbai/notify")" == 503 ]]
