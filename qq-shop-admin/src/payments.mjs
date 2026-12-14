@@ -86,6 +86,7 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
    if(u.origin!=='https://pay.336sc.cn'||u.username||u.password||u.search||u.hash||u.pathname!=='/cashier/'+encodeURIComponent(x.tradeNo))fail('INVALID_CASHIER_URL');
    return transaction(()=>{
     const current=gatewayOrder(db,p.order_id);
+    if(current.state==='paid'&&current.trade_no===x.tradeNo)return checkoutView(current);
     if(current.state!=='creating')fail('INVALID_STATUS');
     db.exec("UPDATE gateway_payments SET trade_no=?,pay_url=?,state='pending' WHERE order_id=?",x.tradeNo,u.href,p.order_id);
     const latest=gatewayOrder(db,p.order_id);
@@ -101,13 +102,15 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
   const d=parseNotification(query);
   if(typeof d.out_trade_no!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(d.out_trade_no))fail('INVALID_ORDER_ID');
   const p=gatewayOrder(db,d.out_trade_no);
-  if(!p?.trade_no||!['pending','paid'].includes(p.state))fail('ORDER_NOT_FOUND');
-  const proof=await client.verifyPaidNotification(query,{id:p.order_id,tradeNo:p.trade_no,cents:p.cents});
+  if(!p||!['creating','review','pending','paid'].includes(p.state))fail('ORDER_NOT_FOUND');
+  const tradeNo=p.trade_no||d.trade_no;
+  if(typeof tradeNo!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(tradeNo))fail('INVALID_ORDER_ID');
+  const proof=await client.verifyPaidNotification(query,{id:p.order_id,tradeNo,cents:p.cents});
   return transaction(()=>{
    const current=gatewayOrder(db,p.order_id);
-   if(!current||!['pending','paid'].includes(current.state)||proof.provider!=='mengbai-rsa-v2'||proof.id!==current.order_id||proof.tradeNo!==current.trade_no||proof.cents!==current.cents)fail('ORDER_MISMATCH');
-   const result=confirmOrder(db,{id:current.order_id,method:'alipay',cents:current.cents,receipt:'mengbai:'+current.trade_no,checked:true});
-   db.exec("UPDATE gateway_payments SET state='paid',paid_at=COALESCE(paid_at,?) WHERE order_id=?",now(),current.order_id);
+   if(!current||!['creating','review','pending','paid'].includes(current.state)||proof.provider!=='mengbai-rsa-v2'||proof.id!==current.order_id||proof.tradeNo!==tradeNo||(current.trade_no&&current.trade_no!==tradeNo)||proof.cents!==current.cents)fail('ORDER_MISMATCH');
+   const result=confirmOrder(db,{id:current.order_id,method:'alipay',cents:current.cents,receipt:'mengbai:'+tradeNo,checked:true});
+   db.exec("UPDATE gateway_payments SET trade_no=?,state='paid',paid_at=COALESCE(paid_at,?) WHERE order_id=?",tradeNo,now(),current.order_id);
    return result;
   });
  }

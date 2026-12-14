@@ -237,3 +237,19 @@ test('voluntary QQ contact encrypted and admin-only; withdrawal removes display'
  assert.equal(adminBuyerContact(f.db,{orderId:a.id},f.key),null);
  }finally{f.close()}
 });
+
+test('verified callback can recover a missing gateway trade ID without duplicate checkout or card release',async()=>{
+ const f=fixture({createFailure:true});try{
+ const a=await f.svc.checkout(input);
+ assert.equal(a.state,'review');
+ const q=new URLSearchParams({out_trade_no:a.id,trade_no:'recovered-trade',mockVerified:'yes'});
+ await assert.rejects(()=>f.svc.notify(new URLSearchParams({out_trade_no:a.id,trade_no:'fake'})),/INVALID_NOTIFICATION_SIGNATURE/);
+ assert.equal(gatewayOrder(f.db,a.id).trade_no,null);
+ await f.svc.notify(q);
+ assert.equal(gatewayOrder(f.db,a.id).state,'paid');
+ assert.equal(gatewayOrder(f.db,a.id).trade_no,'recovered-trade');
+ assert.equal((await f.svc.notify(q)).status,'paid');
+ assert.equal(f.calls(),1);
+ assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
+ }finally{f.close()}
+});
