@@ -1,3 +1,4 @@
+import {groupPickupTracker} from './bot-group-pickup.mjs';
 import {shopReply} from './bot-menu.mjs';
 const api='https://api.bot.qq.com';
 // Documented QQ Open Platform authentication service; API permissions remain unchanged.
@@ -12,7 +13,7 @@ async function stageFetch(fetcher,stage,url,opts){
  if(!response.ok)throw Error(stage+'_HTTP_'+response.status);
  try{return await response.json()}catch{throw Error(stage+'_INVALID_RESPONSE')}
 }
-export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=180000,log=console.log,reply=shopReply,groupReply=async()=>null,signal,onHeartbeat=()=>{},onOffline=()=>{}}){
+export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=180000,log=console.log,reply=shopReply,groupReply=async()=>null,groupPickupToken,signal,onHeartbeat=()=>{},onOffline=()=>{}}){
  if(!secret)throw Error('MISSING_SECRET');
  if(!Number.isSafeInteger(durationMs)||durationMs<1000||durationMs>3600000)throw Error('INVALID_DURATION');
  const t=await stageFetch(fetcher,'TOKEN',tokenUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({appId:'1906469503',clientSecret:secret}),redirect:'error',signal:AbortSignal.timeout(12000)});
@@ -24,9 +25,12 @@ export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=1800
  log('QQ gateway discovered');
  const u=new URL(d.url);if(u.protocol!=='wss:'||!/(^|\.)qq\.com$/.test(u.hostname)||u.username||u.password)throw Error('INVALID_GATEWAY');
  let ws,heartbeat,seq=null,ready=false,ack=false,closed=false,sent=0,failed=0,deadline,handshake,replyChain=Promise.resolve(),lastBeat=0;
- const seen=new Map();
+ const seen=new Map(), pickup=groupPickupTracker({token:groupPickupToken,fetcher});
+ let pickupTimer;
+ const sendGroupPickup=(group,id,content)=>fetcher(api+'/v2/groups/'+encodeURIComponent(group)+'/messages',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify({msg_type:0,content,msg_id:id,msg_seq:2}),redirect:'error',signal:AbortSignal.timeout(5000)});
+
  await new Promise((resolve,reject)=>{
- function finish(err){if(closed)return;closed=true;clearInterval(heartbeat);clearTimeout(deadline);clearTimeout(handshake);signal?.removeEventListener('abort',stop);try{ws?.close(1000)}catch{};replyChain.then(async()=>{try{await onOffline()}catch{};err?reject(Error(err)):resolve()});}
+ function finish(err){if(closed)return;closed=true;pickup.close();clearInterval(pickupTimer);clearInterval(heartbeat);clearTimeout(deadline);clearTimeout(handshake);signal?.removeEventListener('abort',stop);try{ws?.close(1000)}catch{};replyChain.then(async()=>{try{await onOffline()}catch{};err?reject(Error(err)):resolve()});}
  function beat(){if(closed)return;if(lastBeat&&Date.now()-lastBeat>0&&!ack){finish('HEARTBEAT_TIMEOUT');return;}ack=false;lastBeat=Date.now();ws.send(JSON.stringify({op:1,d:seq}));}
  function stop(){finish(null)}
  if(signal?.aborted){finish(null);return;}signal?.addEventListener('abort',stop,{once:true});
@@ -36,7 +40,7 @@ export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=1800
  ws.addEventListener('message',e=>{try{
  if(closed)return;const p=JSON.parse(e.data);if(Number.isInteger(p.s))seq=p.s;
  if(p.op===10){const ms=Number(p.d?.heartbeat_interval);if(!Number.isFinite(ms)||ms<1000||ms>120000||heartbeat)return finish('INVALID_HELLO');ws.send(JSON.stringify({op:2,d:{token:auth,intents:1<<25,shard:[0,1]}}));heartbeat=setInterval(beat,ms);}
- else if(p.op===0&&p.t==='READY'){ready=true;clearTimeout(handshake);log('Shopping bot READY');if(!lastBeat)beat();}
+ else if(p.op===0&&p.t==='READY'){ready=true;clearTimeout(handshake);log('Shopping bot READY');if(groupPickupToken&&!pickupTimer)pickupTimer=setInterval(()=>{void pickup.poll(sendGroupPickup)},12000);if(!lastBeat)beat();}
  else if(p.op===11){ack=true;if(ready)Promise.resolve().then(onHeartbeat).catch(()=>{});}
  else if(p.op===7||p.op===9)finish('GATEWAY_RECONNECT_'+p.op);
  else if(p.op===0&&['GROUP_AT_MESSAGE_CREATE','GROUP_MESSAGE_CREATE'].includes(p.t)&&ready){
@@ -50,8 +54,9 @@ export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=1800
   const answer=await groupReply(content,{mentioned:p.t==='GROUP_AT_MESSAGE_CREATE'});
   if(answer===null){log('Group message ignored: unmatched command');return;}
   if(typeof answer!=='string'||!answer)throw Error('INVALID_GROUP_REPLY');
-  const r=await fetcher(api+'/v2/groups/'+encodeURIComponent(group)+'/messages',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify({msg_type:0,content:answer,msg_id:id,msg_seq:1}),redirect:'error',signal:AbortSignal.timeout(10000)});
-  if(r.ok){sent++;log('Passive group menu reply accepted');Promise.resolve().then(onHeartbeat).catch(()=>{});}else{failed++;let code='UNKNOWN';try{const d=await r.json();if(Number.isSafeInteger(d.code))code=String(d.code)}catch{}log('Passive group reply HTTP '+r.status+' QQ_CODE_'+code);}
+  const offer=pickup.prepare(answer,group,id,now);
+  const r=await fetcher(api+'/v2/groups/'+encodeURIComponent(group)+'/messages',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify({msg_type:0,content:offer.content,msg_id:id,msg_seq:1}),redirect:'error',signal:AbortSignal.timeout(10000)});
+  if(r.ok){offer.accepted?.();sent++;log('Passive group menu reply accepted');Promise.resolve().then(onHeartbeat).catch(()=>{});}else{failed++;let code='UNKNOWN';try{const d=await r.json();if(Number.isSafeInteger(d.code))code=String(d.code)}catch{}log('Passive group reply HTTP '+r.status+' QQ_CODE_'+code);}
  }catch{failed++;log('Passive group reply transport failed');}});
  }
  else if(p.op===0&&p.t==='C2C_MESSAGE_CREATE'&&ready){

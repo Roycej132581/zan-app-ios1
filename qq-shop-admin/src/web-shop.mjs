@@ -1,3 +1,4 @@
+import {validGroupRef} from './group-pickup.mjs';
 import {createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
 const keyOK=e=>typeof e.SHOP_WEB_INVITE_KEY==='string'&&/^[a-f0-9]{64}$/.test(e.SHOP_WEB_INVITE_KEY);
 const sign=(p,e)=>createHmac('sha256',Buffer.from(e.SHOP_WEB_INVITE_KEY,'hex')).update('web-invite-v1:'+p).digest('hex');
@@ -56,7 +57,7 @@ export async function webRoute(req,e,{stub,html,headers={},adminAuthorized=false
  const raw=await req.text();if(raw.length>1024)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);
  if(!d||typeof d!=='object'||Array.isArray(d))return out({error:'INVALID_INPUT'},400);
  const data={openid:i.openid};
- if(p.endsWith('/checkout')){if(typeof d.sku!=='string'||!/^qq-level-[a-z-]{1,32}$/.test(d.sku)||!Number.isSafeInteger(d.cents)||d.cents<1)return out({error:'INVALID_INPUT'},400);data.sku=d.sku;data.cents=d.cents}
+ if(p.endsWith('/checkout')){if(typeof d.sku!=='string'||!/^qq-level-[a-z-]{1,32}$/.test(d.sku)||!Number.isSafeInteger(d.cents)||d.cents<1)return out({error:'INVALID_INPUT'},400);data.sku=d.sku;data.cents=d.cents;if(validGroupRef(d.groupRef))data.groupRef=d.groupRef}
  else if(p.endsWith('/receipt-claim')){if(typeof d.receipt!=='string'||!/^[0-9]{16,64}$/.test(d.receipt))return out({error:'INVALID_INPUT'},400);data.receipt=d.receipt}
  else if(!p.endsWith('/status')){if(!uuid(d.id))return out({error:'INVALID_INPUT'},400);data.id=d.id}
  const r=await stub.fetch(new Request('https://internal'+paths[p],{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})),v=await r.json();

@@ -1,0 +1,23 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {initGroupPickup,linkGroupPickup,paidGroupPickup} from './src/group-pickup.mjs';
+test('only settled Alipay order matches its anonymous reply reference',t=>{
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+ const sql={exec(q,...v){const s=db.prepare(q);return q.startsWith('SELECT')?{toArray:()=>s.all(...v)}:s.run(...v);}};
+ db.exec('CREATE TABLE shop_orders(id TEXT, method TEXT,status TEXT); CREATE TABLE gateway_payments(order_id TEXT,state TEXT);');
+ initGroupPickup(sql);
+ const id='12345678-1234-1234-1234-123456789abc', a='a'.repeat(32), b='b'.repeat(32), now=500000;
+ sql.exec('INSERT INTO shop_orders VALUES(?,?,?)',id,'alipay','pending');
+ sql.exec('INSERT INTO gateway_payments VALUES(?,?)',id,'pending');
+ linkGroupPickup(sql,a,id,now);
+ linkGroupPickup(sql,b,id,now);
+ assert.deepEqual(paidGroupPickup(sql,[a,b],now),[]);
+ sql.exec("UPDATE shop_orders SET status='paid'");
+ assert.deepEqual(paidGroupPickup(sql,[a,b],now),[]);
+ sql.exec("UPDATE gateway_payments SET state='paid'");
+ assert.deepEqual(paidGroupPickup(sql,[a,b,a],now),[a]);
+ assert.deepEqual(paidGroupPickup(sql,[a],now+271000),[]);
+ sql.exec("UPDATE shop_orders SET method='wechat'");
+ assert.deepEqual(paidGroupPickup(sql,[a],now),[]);
+});

@@ -5,6 +5,7 @@ import html from './admin.html';
 import storefront from './storefront.html';
 import pickupHtml from './shop-pickup.html';
 import startHtml from './shop-start.html';
+import {initGroupPickup,linkGroupPickup,paidGroupPickup} from './group-pickup.mjs';
 import {webRoute} from './web-shop.mjs';
 import {initReceipt,receiptClaim,receiptConfigured} from './receipt-claim.mjs';
 import {setup,listOrders,createOrder,confirmOrder,cancelOrder,getCard,markSent,inventoryCounts} from './orders.mjs';
@@ -108,8 +109,15 @@ export class Inventory extends DurableObject {
  if(p==='/payment-notify'){const query=new URL(req.url).search;if(query.length>8192)return out({error:'TOO_LARGE'},413);if(await probeOwns(this.ctx.storage,catalog,new URLSearchParams(query).get('out_trade_no'))){await this.pilotQueue(()=>probeNotify(this.ctx.storage,clientFor(this.env),query,catalog));}else await service.notify(query);return new Response('success',{headers:{...headers,'Content-Type':'text/plain'}});}
  const raw=await req.text();if(raw.length>4096)return out({error:'TOO_LARGE'},413);
  const data=JSON.parse(raw);if(['/buyer-checkout','/web-checkout'].includes(p)&&!(await catalogReleaseEvidence(this.ctx.storage,catalog)).ready)return out({error:'PAYMENT_PAUSED'},400);
- if(p==='/web-checkout'&&(this.env.SHOP_WEB_CHECKOUT_ENABLED!=='true'||!paymentConfiguration(this.env,this.sql).accepting||!/^web_[a-f0-9]{64}$/.test(data.openid||'')))return out({error:'PAYMENT_PAUSED'},400);return out({ok:true,...(p==='/payment-finalize-unpaid'?await service.finalizeUnpaid(data):p==='/payment-cancel-request'?await service.requestCancellation(data):p==='/payment-reconcile'?await service.reconcile(data.id):await service.checkout(data))});
+ if(p==='/web-checkout'&&(this.env.SHOP_WEB_CHECKOUT_ENABLED!=='true'||!paymentConfiguration(this.env,this.sql).accepting||!/^web_[a-f0-9]{64}$/.test(data.openid||'')))return out({error:'PAYMENT_PAUSED'},400);const result=p==='/payment-finalize-unpaid'?await service.finalizeUnpaid(data):p==='/payment-cancel-request'?await service.requestCancellation(data):p==='/payment-reconcile'?await service.reconcile(data.id):await service.checkout(data);
+ if(p==='/web-checkout'&&this.env.SHOP_GROUP_PAID_REPLY_ENABLED==='true'&&data.groupRef){try{this.ctx.storage.transactionSync(()=>linkGroupPickup(this.sql,data.groupRef,result.id));}catch{/* Notify failure never changes checkout outcome. */}}
+ return out({ok:true,...result});
  }catch(e){return out({error:['PRICE_CHANGED','NO_STOCK','EXISTING_REQUEST','INVALID_BUYER','REQUEST_LIMIT','PAYMENT_PAUSED','ORDER_NOT_FOUND','ORDER_MISMATCH','INVALID_INPUT','INVALID_STATUS','CLOSURE_MISMATCH','INVITE_USED'].includes(e.message)?e.message:'PAYMENT_FAILED'},400);}
+ }
+ if(p==='/group-pickup-status'&&req.method==='POST'){
+  if(this.env.SHOP_GROUP_PAID_REPLY_ENABLED!=='true')return out({error:'DISABLED'},503);
+  try{const raw=await req.text();if(raw.length>1200)return out({error:'INVALID_INPUT'},400);return out({ok:true,refs:paidGroupPickup(this.sql,JSON.parse(raw).refs)});}
+  catch{return out({error:'INVALID_INPUT'},400);}
  }
  if(p==='/runtime-report'&&req.method==='POST'){try{const raw=await req.text();if(raw.length>256)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);record(this.sql,d);return out({ok:true});}catch{return out({error:'INVALID_INPUT'},400);}}
  if(p==='/tickets'&&req.method==='GET')return out({ok:true,items:listTickets(this.sql)});
@@ -210,6 +218,13 @@ export default {async scheduled(event,env,ctx){
  const expected=Buffer.from('Bearer '+createHmac('sha256',env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-delivery-v1').digest('hex'));const actual=Buffer.from(req.headers.get('Authorization')||'');if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return out({error:'UNAUTHORIZED'},401);
  if(env.SHOP_QQ_DELIVERY_ENABLED!=='true'||env.SHOP_PAYMENT_VERIFIED!=='true')return out({error:'DELIVERY_DISABLED'},503);
  const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch(new Request('https://internal'+(p==='/bot/claim'?'/buyer-claim':'/buyer-delivered'),{method:'POST',headers:{'Content-Type':'application/json'},body:req.body}));}
+ if(p==='/bot/group-pickup-status'&&req.method==='POST'){
+ if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32)return out({error:'NOT_CONFIGURED'},503);
+ const expected=Buffer.from('Bearer '+createHmac('sha256',env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-requests-v1').digest('hex')),actual=Buffer.from(req.headers.get('Authorization')||'');
+ if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return out({error:'UNAUTHORIZED'},401);
+ const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));
+ return stub.fetch(new Request('https://internal/group-pickup-status',{method:'POST',body:req.body}));
+ }
  if(['/bot/request','/bot/status','/bot/cancel','/bot/contact'].includes(p)&&req.method==='POST'){
  if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32)return out({error:'NOT_CONFIGURED'},503);
  const expected=Buffer.from('Bearer '+createHmac('sha256',env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-requests-v1').digest('hex'));const actual=Buffer.from(req.headers.get('Authorization')||'');if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return out({error:'UNAUTHORIZED'},401);
