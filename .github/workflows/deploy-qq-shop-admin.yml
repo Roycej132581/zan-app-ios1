@@ -45,9 +45,25 @@ jobs:
           jq -e '.ok and .configured and .mode=="manual-orders"' "$tmp/health" >/dev/null
           curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/overview" -o "$tmp/overview"
           jq -e '.ok and (.paymentEnabled==false) and (.deliveryEnabled==false)' "$tmp/overview" >/dev/null
-          # Never rotate credentials or touch real inventory. Fail closed if the payment keys already exist.
+          # Never rotate credentials or touch real inventory. Prepared RSA keys may exist, but live flags must not.
           npx --yes wrangler@4 secret list --config wrangler.jsonc > "$tmp/secret-names"
-          jq -e 'any(.[]; .name=="SHOP_ADMIN_TOKEN") and any(.[]; .name=="SHOP_CARD_KEY") and (any(.[]; (.name|startswith("SHOP_PAYMENT_")) or .name=="SHOP_QQ_DELIVERY_ENABLED")|not)' "$tmp/secret-names" >/dev/null
+          jq -e 'any(.[]; .name=="SHOP_ADMIN_TOKEN") and any(.[]; .name=="SHOP_CARD_KEY") and (any(.[]; .name=="SHOP_PAYMENT_ENABLED" or .name=="SHOP_PAYMENT_VERIFIED" or .name=="SHOP_QQ_DELIVERY_ENABLED")|not)' "$tmp/secret-names" >/dev/null
+          # Only public platform key, read from authenticated merchant settings. Never replace a configured one.
+          if ! jq -e 'any(.[]; .name=="SHOP_PAYMENT_PLATFORM_KEY")' "$tmp/secret-names" >/dev/null; then
+            cat > "$tmp/platform-public.pem" <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArBEnQHgvk5t94jLWQh79
+          piNy//a+VXtJQyGkV8U3QaIUbpxdUK6Pj40pjQWg1PYtzDopSvTi++3ne3UTzwmB
+          q4zFZ6pJod4cDstKGHf8JQtp6vl7jIkMzFwFZ/2f5vjeNYdBTPpK9zG1C5WJMrLO
+          kfCL8ZXS2Al0YQ+oIx1OmLzh1pbvERi3ciDgddTB+OIInybOyLGjINdNo/HvygBd
+          0enOeqzOmHVcqY1nye/XlpBLSWL4ulp7UMUCpjFtX5ZTXn0W8zTvuophl3PJOjrq
+          QlBdQBrsFrFLDHZ19EqYaV5Xs6tkXCSGZZHNKAiMW0SgZ225ZSMRRf8mZy7rySse
+          GQIDAQAB
+          -----END PUBLIC KEY-----
+          PEM
+            openssl pkey -pubin -in "$tmp/platform-public.pem" -noout
+            npx --yes wrangler@4 secret put SHOP_PAYMENT_PLATFORM_KEY --config wrangler.jsonc < "$tmp/platform-public.pem"
+          fi
           npx --yes wrangler@4 deploy --dry-run --outdir "$tmp/bundle" --config wrangler.jsonc
           npx --yes wrangler@4 deploy --keep-vars --config wrangler.jsonc
           for i in 1 2 3 4 5; do
@@ -66,6 +82,12 @@ jobs:
           const r=await fetch('https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/checkout',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}',redirect:'error',signal:AbortSignal.timeout(10000)});
           if(r.status!==503)throw Error('Checkout gate unexpected status');
           JS
+              if curl -sS --max-time 20 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" -H 'Content-Type: application/json' --data '{"checked":true}' "$url/api/payment-diagnostic" -o "$tmp/diagnostic" && jq -e '.ok and .signed and .merchantMatched' "$tmp/diagnostic" >/dev/null; then
+                echo PAYMENT_RSA_READ_ONLY_VERIFIED
+              else
+                echo PAYMENT_RSA_READ_ONLY_NOT_VERIFIED
+                jq -r '.error // "UNKNOWN"' "$tmp/diagnostic" 2>/dev/null || true
+              fi
               echo 'V1.6 deployed with existing secrets intact; read-only smoke checks and disabled payment gates passed.'
               exit 0
             fi

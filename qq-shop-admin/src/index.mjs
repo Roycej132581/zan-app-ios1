@@ -16,6 +16,12 @@ export class Inventory extends DurableObject {
  stock(){const counts=Object.fromEntries(this.sql.exec('SELECT sku, COUNT(*) AS n FROM cards WHERE order_id IS NULL GROUP BY sku').toArray().map(x=>[x.sku,x.n]));return catalog.variants.map(v=>({...v,stock:counts[v.id]||0}));}
  async fetch(req){const p=new URL(req.url).pathname;if(p==='/availability'&&req.method==='GET')return out({ok:true,items:this.stock().map(({id,name,cents,stock})=>({id,name,cents,available:stock>0}))});if(p==='/stock'&&req.method==='GET')return out({ok:true,items:this.stock()});if(p==='/orders'&&req.method==='GET')return out({ok:true,orders:listOrders(this.sql)});
  if(p==='/overview'&&req.method==='GET')return out({ok:true,...overview(this.sql),deliveryEnabled:paymentConfiguration(this.env,this.sql).deliveryEnabled,paymentEnabled:paymentConfiguration(this.env,this.sql).accepting});
+ if(p==='/payment-diagnostic'&&req.method==='POST'){
+ try{
+ const raw=await req.text();if(raw.length>128||JSON.parse(raw).checked!==true)return out({error:'INVALID_INPUT'},400);
+ return out({ok:true,...await clientFor(this.env,{diagnostic:true}).merchantCheck()});
+ }catch(e){const allowed=['NOT_CONFIGURED','PAYMENT_HTTP_ERROR','INVALID_RESPONSE_SIGNATURE','PAYMENT_REJECTED','MERCHANT_MISMATCH'];return out({error:allowed.includes(e.message)?e.message:'PAYMENT_DIAGNOSTIC_FAILED'},400);}
+ }
  if(p==='/payment-config'&&req.method==='GET')return out({ok:true,...paymentConfiguration(this.env,this.sql)});
  if(p==='/payment-orders'&&req.method==='GET')return out({ok:true,items:listGatewayPayments(this.sql)});
  if(p==='/payment-control'&&req.method==='POST'){
@@ -89,7 +95,7 @@ export default {async fetch(req,env){const p=new URL(req.url).pathname;if(p==='/
  if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32)return out({error:'NOT_CONFIGURED'},503);
  const expected=Buffer.from('Bearer '+createHmac('sha256',env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-requests-v1').digest('hex'));const actual=Buffer.from(req.headers.get('Authorization')||'');if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return out({error:'UNAUTHORIZED'},401);
  const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch(new Request('https://internal'+(p==='/bot/request'?'/buyer-request':'/buyer-status'),{method:'POST',headers:{'Content-Type':'application/json'},body:req.body}));}
- if(!['/api/payment-config','/api/payment-orders','/api/payment-control','/api/payment-reconcile','/api/overview','/api/tickets','/api/ticket-answer','/api/requests','/api/request-review','/api/stock','/api/import','/api/orders','/api/order-create','/api/order-confirm','/api/order-cancel','/api/order-card','/api/order-sent'].includes(p))return out({error:'NOT_FOUND'},404);
+ if(!['/api/payment-diagnostic','/api/payment-config','/api/payment-orders','/api/payment-control','/api/payment-reconcile','/api/overview','/api/tickets','/api/ticket-answer','/api/requests','/api/request-review','/api/stock','/api/import','/api/orders','/api/order-create','/api/order-confirm','/api/order-cancel','/api/order-card','/api/order-sent'].includes(p))return out({error:'NOT_FOUND'},404);
  if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32||! /^[a-f0-9]{64}$/.test(env.SHOP_CARD_KEY||''))return out({error:'NOT_CONFIGURED'},503);
  if(!validAuth(req,env))return out({error:'UNAUTHORIZED'},401);
  const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch(new Request('https://internal'+p.slice(4),{method:req.method,headers:{'Content-Type':'application/json'},body:req.method==='POST'?req.body:undefined}));}};

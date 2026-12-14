@@ -77,3 +77,15 @@ test('callback alone is not proof; query must independently confirm same paid or
   await assert.rejects(()=>client.verifyPaidNotification(callback(),expected),/PAYMENT_NOT_CONFIRMED|ORDER_MISMATCH/);
  }
 });
+
+test('merchant diagnostic uses only read-only API and validates signed PID',async()=>{
+ for(const mismatch of [false,true]){
+ let calls=0;
+ const client=createPaymentClient({...config,enabled:true,fetcher:async(url,opts)=>{
+ calls++;assert.ok(url.endsWith('/api/merchant/info'));const req=Object.fromEntries(opts.body);assert.ok(verifyFields(req,merchant.publicKey));
+ return response(signed({code:0,pid:mismatch?'different':pid,timestamp}));
+ }});
+ if(mismatch)await assert.rejects(()=>client.merchantCheck(),/MERCHANT_MISMATCH/);else assert.deepEqual(await client.merchantCheck(),{signed:true,merchantMatched:true});
+ assert.equal(calls,1);
+ }
+});

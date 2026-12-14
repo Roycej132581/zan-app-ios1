@@ -70,6 +70,11 @@ export function createPaymentClient({pid,merchantPrivateKey,platformPublicKey,ca
   if(d.code!==0&&d.code!=='0')fail('PAYMENT_REJECTED');
   return d;
  }
+ async function merchantCheck(){
+  const d=await call('/api/merchant/info',{});
+  if(d.pid!==merchant)fail('MERCHANT_MISMATCH');
+  return {signed:true,merchantMatched:true};
+ }
  async function createOrder({id,cents,name}){
   const d=await call('/api/pay/create',{type:'alipay',out_trade_no:orderId(id),name:textField(name,256),money:amount(cents),notify_url:callback,method:'jump',device:'mobile'});
   if(d.pay_type!=='alipay')fail('INVALID_PAYMENT_TYPE');
@@ -101,5 +106,5 @@ export function createPaymentClient({pid,merchantPrivateKey,platformPublicKey,ca
   // This is proof only. Caller MUST atomically apply proof once using unique order/trade IDs.
   return {id:expected.id,tradeNo:expected.tradeNo,cents:expected.cents,provider:'mengbai-rsa-v2'};
  }
- return Object.freeze({createOrder,queryPaid,verifyPaidNotification,lookupOrder});
+ return Object.freeze({createOrder,queryPaid,verifyPaidNotification,lookupOrder,merchantCheck});
 }
