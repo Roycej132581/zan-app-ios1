@@ -1,0 +1,42 @@
+name: Check Alipay pickup rollout prerequisites
+on:
+  push:
+    branches: [niuniu-qq-shop-group-alipay-pickup]
+    paths: ['.github/workflows/check-alipay-pickup-prerequisites.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read payment service status and Worker binding readiness only
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SHOP_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const token=process.env.CF_TOKEN.trim(), account=process.env.CF_ACCOUNT.trim(), shop=process.env.SHOP_TOKEN.trim();
+          if(!/^[a-f0-9]{32}$/i.test(account)||!token||!shop) throw Error("MISSING_CREDENTIALS");
+          async function read(url,token){
+            const res=await fetch(url,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(15000)});
+            if(!res.ok) throw Error("CHECK_HTTP_"+res.status);
+            return res.json();
+          }
+          const origin='https://niuniu-qq-shop-admin.roycej132.workers.dev';
+          const live=await read(origin+'/api/payment-config',shop);
+          console.log('PAYMENT_STATE='+JSON.stringify({ok:live.ok===true,accepting:live.accepting===true,deliveryEnabled:live.deliveryEnabled===true}));
+          const cf='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/scripts/niuniu-qq-shop-admin';
+          const cfg=await read(cf+'/settings',token);
+          if(!cfg.success||!Array.isArray(cfg.result?.bindings)) throw Error("BINDINGS_UNAVAILABLE");
+          const vars=new Map(cfg.result.bindings.map(x=>[x.name,x]));
+          const required=['SHOP_WEB_INVITE_KEY','SHOP_WEB_CHECKOUT_ENABLED','SHOP_WEB_PUBLIC_ENABLED','SHOP_TURNSTILE_SITE_KEY','SHOP_TURNSTILE_SECRET','SHOP_WEB_CLAIM_ENABLED','SHOP_ALIPAY_RECEIPT_VERIFIED','SHOP_ALIPAY_RECEIPT_FIELD','SHOP_GROUP_PAID_REPLY_ENABLED'];
+          console.log('PICKUP_BINDINGS='+JSON.stringify(Object.fromEntries(required.map(name=>{
+            const b=vars.get(name);
+            const ready=!b?'absent':name.endsWith('_ENABLED')||name.endsWith('_VERIFIED')?(b.type==='plain_text'?(b.text==='true'?'enabled':'disabled'):'present'):name.endsWith('_FIELD')&&b.type==='plain_text'?(['api_trade_no','channel_trade_no','alipay_trade_no'].includes(b.text)?'supported':'invalid'):'present';
+            return [name,ready];
+          }))));
+          const page=await fetch(origin+'/shop/pickup',{redirect:'error',signal:AbortSignal.timeout(15000)});
+          console.log('PICKUP_HTTP='+page.status);
+          JS
