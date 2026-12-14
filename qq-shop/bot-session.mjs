@@ -1,6 +1,6 @@
 import {shopReply} from './bot-menu.mjs';
 const api='https://api.bot.qq.com';
-export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=180000,log=console.log}){
+export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=180000,log=console.log,reply=shopReply}){
  if(!secret)throw Error('MISSING_SECRET');
  if(!Number.isSafeInteger(durationMs)||durationMs<1000||durationMs>240000)throw Error('INVALID_DURATION');
  const a=await fetcher(api+'/app/getAppAccessToken',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({appId:'1906469503',clientSecret:secret}),redirect:'error',signal:AbortSignal.timeout(12000)});
@@ -25,7 +25,7 @@ export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=1800
  else if(p.op===7||p.op===9)finish('GATEWAY_RECONNECT_'+p.op);
  else if(p.op===0&&p.t==='C2C_MESSAGE_CREATE'&&ready){
  const u=p.d?.author?.user_openid,id=p.d?.id;if(typeof u!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(u)||typeof id!=='string'||!id||id.length>512||seen.has(id)||seen.size>=100)return;
- seen.add(id);replyChain=replyChain.then(async()=>{try{const r=await fetcher(api+'/v2/users/'+encodeURIComponent(u)+'/messages',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify({msg_type:0,content:shopReply(p.d.content),msg_id:id,msg_seq:1}),redirect:'error',signal:AbortSignal.timeout(10000)});if(r.ok){sent++;log('Passive shopping menu reply accepted');}else{failed++;log('Passive reply HTTP '+r.status);}}catch{failed++;log('Passive reply transport failed');}});
+ seen.add(id);replyChain=replyChain.then(async()=>{try{const r=await fetcher(api+'/v2/users/'+encodeURIComponent(u)+'/messages',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify({msg_type:0,content:await reply(p.d.content),msg_id:id,msg_seq:1}),redirect:'error',signal:AbortSignal.timeout(10000)});if(r.ok){sent++;log('Passive shopping menu reply accepted');}else{failed++;log('Passive reply HTTP '+r.status);}}catch{failed++;log('Passive reply transport failed');}});
  }
  }catch{finish('PROTOCOL_ERROR')}});
  });return {ready,sent,failed};

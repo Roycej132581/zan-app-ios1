@@ -62,6 +62,7 @@ jobs:
                 jq -e '.ok and (.items|length==4)' /tmp/shop-stock.json >/dev/null
                 curl -fsS -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/orders" -o /tmp/shop-orders.json
                 jq -e '.ok and (.orders|type=="array")' /tmp/shop-orders.json >/dev/null
+                node --input-type=module -e 'import {createHmac} from '\''node:crypto'\''; const token=createHmac('\''sha256'\'',process.env.SHOP_ADMIN_TOKEN).update('\''niuniu-shop-bot-availability-v1'\'').digest('\''hex'\''); const url='\''https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/availability'\''; const unauth=await fetch(url);if(unauth.status!==401)throw Error('\''Missing bot auth guard'\''); const r=await fetch(url,{headers:{Authorization:'\''Bearer '\''+token}});const d=await r.json();if(!r.ok||!d.ok||d.items?.length!==4||d.items.some(x=>typeof x.available!=='\''boolean'\''||'\''stock'\''in x||'\''cipher'\''in x))throw Error('\''Bad availability response'\''); console.log('\''Scoped bot availability read verified; no stock counts or card values logged'\'');'
                 echo "Authenticated inventory and order list verified; no real stock modified."
               fi
               echo "Admin page and unauthorized rejection verified."
