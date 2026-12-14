@@ -32,10 +32,21 @@ const delivery=derive("niuniu-shop-bot-delivery-v1");
 try{
  const r=await fetch("https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/claim",{method:"POST",headers:{Authorization:"Bearer "+delivery,"Content-Type":"application/json"},body:"{}",redirect:"error",signal:AbortSignal.timeout(15000)});
  const d=await r.json();
- if(r.status!==503||d.error!=="DELIVERY_DISABLED")process.exit(4);
+ if(r.status!==503||d.error!=="DELIVERY_DISABLED"){console.error("DELIVERY_ENDPOINT_HTTP="+r.status);process.exit(4)}
  process.stdout.write(delivery);
 }catch{process.exit(5)}
-') || { echo 'DELIVERY_TOKEN_CHECK_FAILED; configuration unchanged'; exit 1; }
+') || {
+ rc=$?
+ case "$rc" in
+  2) echo 'ADMIN_TOKEN_FORMAT_INVALID';;
+  3) echo 'ADMIN_TOKEN_DOES_NOT_MATCH_EXISTING_REQUEST_TOKEN';;
+  4) echo 'DELIVERY_ENDPOINT_REJECTED_OR_UNEXPECTED_STATUS';;
+  5) echo 'DELIVERY_ENDPOINT_NETWORK_OR_RESPONSE_ERROR';;
+  *) echo "DELIVERY_CHECK_EXIT_$rc";;
+ esac
+ echo 'Configuration unchanged'
+ exit 1
+}
 unset admin
 case "$token" in *[!0-9a-f]*|'') exit 1;; esac
 test "${#token}" -eq 64

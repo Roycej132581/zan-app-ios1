@@ -1,0 +1,31 @@
+name: Check scoped delivery authorization without enabling delivery
+on:
+  push:
+    branches: [niuniu-qq-shop]
+    paths: ['.github/workflows/check-shop-delivery-scope.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify disabled delivery endpoint using scoped authorization
+        env:
+          SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import {createHmac} from 'node:crypto';
+          const base='https://niuniu-qq-shop-admin.roycej132.workers.dev';
+          const key=process.env.SHOP_ADMIN_TOKEN;
+          const token=createHmac('sha256',key).update('niuniu-shop-bot-delivery-v1').digest('hex');
+          const config=await fetch(base+'/api/payment-config',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(15000)});
+          const c=await config.json();
+          if(!config.ok||c.accepting!==false||c.deliveryEnabled!==false)throw Error('LIVE_GATE_NOT_DISABLED');
+          const r=await fetch(base+'/bot/claim',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}',redirect:'error',signal:AbortSignal.timeout(15000)});
+          const d=await r.json();
+          console.log('SCOPED_DELIVERY_HTTP='+r.status);
+          console.log('DELIVERY_DISABLED_CONFIRMED='+(r.status===503&&d.error==='DELIVERY_DISABLED'));
+          if(r.status!==503||d.error!=='DELIVERY_DISABLED')throw Error('DELIVERY_SCOPE_CHECK_FAILED');
+          JS
