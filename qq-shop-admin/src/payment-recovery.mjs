@@ -32,3 +32,17 @@ export function serialQueue(limit=8){
   return result;
  };
 }
+
+ // The caller supplies only rows returned by authenticated buyer status, never a chat-supplied order ID.
+export async function reconcileOwned(db,service,items,now=Date.now){
+ const t=now();
+ for(const item of items){
+  if(item.order_status!=='pending'||!item.order_id)continue;
+  const row=db.exec("SELECT g.order_id FROM gateway_payments g LEFT JOIN payment_reconcile_checks c ON c.order_id=g.order_id WHERE g.order_id=? AND g.state IN ('creating','review','pending') AND g.created<=? AND COALESCE(c.checked,0)<=?",item.order_id,t-30000,t-60000).toArray()[0];
+  if(!row)continue;
+  db.exec('INSERT INTO payment_reconcile_checks(order_id,checked) VALUES(?,?) ON CONFLICT(order_id) DO UPDATE SET checked=excluded.checked',row.order_id,t);
+  try{await service.reconcile(row.order_id)}catch{}
+  return true;
+ }
+ return false;
+}

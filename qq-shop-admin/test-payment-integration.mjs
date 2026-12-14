@@ -90,3 +90,17 @@ test('signed simulated provider: checkout, rejected tampering, paid callback and
   assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
  }finally{f.close()}
 });
+
+import {reconcileOwned} from './src/payment-recovery.mjs';
+test('buyer status recovery checks only owned pending orders, throttles repeat, and never allocates additional cards',async()=>{
+ const f=fixture();try{
+ const a=await f.svc.checkout(input),b=await f.svc.checkout({...input,openid:'buyer-B'});
+ const later=()=>Date.now()+120000;
+ assert.equal(await reconcileOwned(f.db,f.svc,status(f.db,'buyer-C',f.key),later),false);
+ assert.equal(await reconcileOwned(f.db,f.svc,status(f.db,'buyer-A',f.key),later),true);
+ assert.equal(gatewayOrder(f.db,a.id).state,'paid');
+ assert.equal(gatewayOrder(f.db,b.id).state,'pending');
+ assert.equal(await reconcileOwned(f.db,f.svc,status(f.db,'buyer-A',f.key),later),false);
+ assert.equal(f.calls(),2);
+ }finally{f.close()}
+});
