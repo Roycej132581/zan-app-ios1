@@ -6,7 +6,7 @@ umask 077
 repo=/opt/niuniu-qq-shop
 envfile=/etc/niuniu-qq-shop/runtime.env
 name=niuniu-qq-shop
-revision=bc20138856d65f08bd5a182fb4b2184b62110903
+revision=4792fd2ef6c58d4a22a7dcbcb668558700088abe
 test -s "$envfile"
 test "$(docker inspect -f '{{.State.Running}}' "$name")" = true
 # Stop before making changes if the existing container has custom mounts or host networking.
@@ -49,6 +49,7 @@ trap cleanup EXIT
 trap 'exit 130' HUP INT TERM
 git -C "$repo" archive "$revision" | tar -x -C "$tmp"
 docker build -t "$tag" -f "$tmp/qq-shop/Dockerfile" "$tmp"
+docker run --rm --entrypoint node "$tag" --input-type=module -e 'import {configuration} from "./bot-runtime.mjs"; import {groupMenuReply} from "./bot-group.mjs"; if(typeof configuration!=="function"||typeof groupMenuReply!=="function")process.exit(1); console.log("PACKAGED_GROUP_RUNTIME_OK")'
 docker stop "$name" >/dev/null
 stopped=1
 docker rename "$name" "$backup"
