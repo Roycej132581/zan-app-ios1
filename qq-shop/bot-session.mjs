@@ -1,8 +1,8 @@
 import {shopReply} from './bot-menu.mjs';
 const api='https://api.bot.qq.com';
-export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=180000,log=console.log,reply=shopReply}){
+export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=180000,log=console.log,reply=shopReply,signal}){
  if(!secret)throw Error('MISSING_SECRET');
- if(!Number.isSafeInteger(durationMs)||durationMs<1000||durationMs>240000)throw Error('INVALID_DURATION');
+ if(!Number.isSafeInteger(durationMs)||durationMs<1000||durationMs>3600000)throw Error('INVALID_DURATION');
  const a=await fetcher(api+'/app/getAppAccessToken',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({appId:'1906469503',clientSecret:secret}),redirect:'error',signal:AbortSignal.timeout(12000)});
  const t=await a.json();if(!a.ok||typeof t.access_token!=='string'||!t.access_token)throw Error('TOKEN_FAILED');
  const auth='QQBot '+t.access_token;
@@ -10,10 +10,12 @@ export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=1800
  const d=await g.json();if(!g.ok||typeof d.url!=='string'||Number(d.shards||1)!==1)throw Error('GATEWAY_FAILED');
  const u=new URL(d.url);if(u.protocol!=='wss:'||!/(^|\.)qq\.com$/.test(u.hostname)||u.username||u.password)throw Error('INVALID_GATEWAY');
  let ws,heartbeat,seq=null,ready=false,ack=false,closed=false,sent=0,failed=0,deadline,replyChain=Promise.resolve(),lastBeat=0;
- const seen=new Set();
+ const seen=new Map();
  await new Promise((resolve,reject)=>{
- function finish(err){if(closed)return;closed=true;clearInterval(heartbeat);clearTimeout(deadline);try{ws?.close(1000)}catch{};replyChain.then(()=>err?reject(Error(err)):resolve());}
+ function finish(err){if(closed)return;closed=true;clearInterval(heartbeat);clearTimeout(deadline);signal?.removeEventListener('abort',stop);try{ws?.close(1000)}catch{};replyChain.then(()=>err?reject(Error(err)):resolve());}
  function beat(){if(closed)return;if(lastBeat&&Date.now()-lastBeat>0&&!ack){finish('HEARTBEAT_TIMEOUT');return;}ack=false;lastBeat=Date.now();ws.send(JSON.stringify({op:1,d:seq}));}
+ function stop(){finish(null)}
+ if(signal?.aborted){finish(null);return;}signal?.addEventListener('abort',stop,{once:true});
  ws=new Socket(d.url);deadline=setTimeout(()=>finish(ready?null:'READY_TIMEOUT'),durationMs);
  ws.addEventListener('error',()=>finish('SOCKET_ERROR'));
  ws.addEventListener('close',e=>{if(!closed)finish('SOCKET_CLOSE_'+e.code)});
@@ -24,8 +26,8 @@ export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=1800
  else if(p.op===11){ack=true;}
  else if(p.op===7||p.op===9)finish('GATEWAY_RECONNECT_'+p.op);
  else if(p.op===0&&p.t==='C2C_MESSAGE_CREATE'&&ready){
- const u=p.d?.author?.user_openid,id=p.d?.id;if(typeof u!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(u)||typeof id!=='string'||!id||id.length>512||seen.has(id)||seen.size>=100)return;
- seen.add(id);replyChain=replyChain.then(async()=>{try{const result=await reply(p.d.content,u);const content=typeof result==='string'?result:result?.content;if(typeof content!=='string'||!content)throw Error('INVALID_REPLY');const r=await fetcher(api+'/v2/users/'+encodeURIComponent(u)+'/messages',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify({msg_type:0,content,msg_id:id,msg_seq:1}),redirect:'error',signal:AbortSignal.timeout(10000)});if(r.ok){sent++;log('Passive shopping menu reply accepted');if(typeof result?.afterSent==='function'){try{await result.afterSent();log('Delivery acknowledgement accepted')}catch{log('Delivery acknowledgement failed; buyer can retry same card')}}}else{failed++;log('Passive reply HTTP '+r.status);}}catch{failed++;log('Passive reply transport failed');}});
+ const u=p.d?.author?.user_openid,id=p.d?.id;if(typeof u!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(u)||typeof id!=='string'||!id||id.length>512 )return;
+ const now=Date.now();for(const [k,expiry] of seen)if(expiry<=now)seen.delete(k);if(seen.has(id)||seen.size>=4096)return;seen.set(id,now+600000);replyChain=replyChain.then(async()=>{try{const result=await reply(p.d.content,u);const content=typeof result==='string'?result:result?.content;if(typeof content!=='string'||!content)throw Error('INVALID_REPLY');const r=await fetcher(api+'/v2/users/'+encodeURIComponent(u)+'/messages',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify({msg_type:0,content,msg_id:id,msg_seq:1}),redirect:'error',signal:AbortSignal.timeout(10000)});if(r.ok){sent++;log('Passive shopping menu reply accepted');if(typeof result?.afterSent==='function'){try{await result.afterSent();log('Delivery acknowledgement accepted')}catch{log('Delivery acknowledgement failed; buyer can retry same card')}}}else{failed++;log('Passive reply HTTP '+r.status);}}catch{failed++;log('Passive reply transport failed');}});
  }
  }catch{finish('PROTOCOL_ERROR')}});
  });return {ready,sent,failed};

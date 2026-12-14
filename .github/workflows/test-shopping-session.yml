@@ -24,6 +24,7 @@ jobs:
       - run: node qq-shop/bot-requests.test.mjs
       - run: node qq-shop/bot-delivery.test.mjs
       - run: node qq-shop/bot-support.test.mjs
+      - run: node qq-shop/bot-runtime.test.mjs
       - name: Short live passive reply test (no payment, no card access)
         env:
           SHOP_QQ_BOT_SECRET: ${{ secrets.SHOP_QQ_BOT_SECRET }}
