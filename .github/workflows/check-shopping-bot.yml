@@ -1,0 +1,28 @@
+name: Verify Niuniu shopping bot credentials
+on:
+  push:
+    branches: [niuniu-qq-shop]
+    paths: ['.github/workflows/check-shopping-bot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify separate shopping bot AppID and secret
+        env:
+          SHOP_QQ_BOT_SECRET: ${{ secrets.SHOP_QQ_BOT_SECRET }}
+        run: |
+          node --input-type=module <<'JS'
+          const secret=process.env.SHOP_QQ_BOT_SECRET?.trim();
+          if(!secret){console.log('SHOP_QQ_BOT_SECRET: missing');process.exit(0)}
+          const r=await fetch('https://api.bot.qq.com/app/getAppAccessToken',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({appId:'1906469503',clientSecret:secret}),redirect:'error',signal:AbortSignal.timeout(12000)});
+          const d=await r.json();
+          if(!r.ok||typeof d.access_token!=='string'||!d.access_token){console.log('Official authentication failed, HTTP '+r.status);process.exit(1)}
+          console.log('Shopping bot 1906469503: official credential accepted');
+          JS
