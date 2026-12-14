@@ -5,3 +5,6 @@ Initial validation: exercise all three payment methods with fake orders and inve
 
 
 Payment images are loaded from a private runtime directory, with original-byte SHA-256 validation. Use payments.json and wechat.jpeg/alipay.jpeg/qqwallet.jpeg in that directory; never commit actual payment images to this public repo. Payment instructions remain disabled by default. The verified buyer/order and real QQ message transport still need integration. No payment screenshot changes order to paid.
+
+
+Catalog: QQ等级加速 — 月卡 ¥5 / 季卡 ¥12 / 半年卡 ¥22 / 年卡 ¥45. Initial inventory is zero; ordering without stock is blocked. seedCatalog(shop) imports default prices only for missing SKUs. No service duration claim beyond user-specified tier names; real cards and authenticated bot delivery remain unconfigured.
