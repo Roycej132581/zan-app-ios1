@@ -3,7 +3,7 @@ import {createCipheriv,createHmac,randomBytes,randomUUID,timingSafeEqual} from '
 import catalog from './catalog.json';
 import html from './admin.html';
 import {setup,listOrders,createOrder,confirmOrder,cancelOrder,getCard,markSent} from './orders.mjs';
-import {initRequests,status,submit,listRequests,review} from './requests.mjs';
+import {initRequests,status,submit,listRequests,review,claim,delivered} from './requests.mjs';
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
 const out=(d,status=200)=>Response.json(d,{status,headers});
 function validAuth(req,env){const a=Buffer.from(req.headers.get('Authorization')||''),b=Buffer.from('Bearer '+(env.SHOP_ADMIN_TOKEN||''));return a.length===b.length&&timingSafeEqual(a,b)}
@@ -13,6 +13,10 @@ export class Inventory extends DurableObject {
  stock(){const counts=Object.fromEntries(this.sql.exec('SELECT sku, COUNT(*) AS n FROM cards WHERE order_id IS NULL GROUP BY sku').toArray().map(x=>[x.sku,x.n]));return catalog.variants.map(v=>({...v,stock:counts[v.id]||0}));}
  async fetch(req){const p=new URL(req.url).pathname;if(p==='/availability'&&req.method==='GET')return out({ok:true,items:this.stock().map(({id,name,cents,stock})=>({id,name,cents,available:stock>0}))});if(p==='/stock'&&req.method==='GET')return out({ok:true,items:this.stock()});if(p==='/orders'&&req.method==='GET')return out({ok:true,orders:listOrders(this.sql)});
  if(p==='/requests'&&req.method==='GET')return out({ok:true,items:this.ctx.storage.transactionSync(()=>listRequests(this.sql))});
+ if(['/buyer-claim','/buyer-delivered'].includes(p)&&req.method==='POST'){
+ if(this.env.SHOP_QQ_DELIVERY_ENABLED!=='true')return out({error:'DELIVERY_DISABLED'},503);
+ try{const raw=await req.text();if(raw.length>4096)return out({error:'TOO_LARGE'},413);const data=JSON.parse(raw);const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);const result=this.ctx.storage.transactionSync(()=>p==='/buyer-claim'?claim(this.sql,data,key):delivered(this.sql,data,key));return out({ok:true,...result});}catch(e){return out({error:['INVALID_INPUT','INVALID_BUYER','ORDER_NOT_FOUND','NOT_PAID'].includes(e.message)?e.message:'DELIVERY_FAILED'},400);}
+ }
  if(['/buyer-status','/buyer-request','/request-review'].includes(p)&&req.method==='POST'){
  try{const raw=await req.text();if(raw.length>4096)return out({error:'TOO_LARGE'},413);const d=JSON.parse(raw);const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
  const result=this.ctx.storage.transactionSync(()=>p==='/buyer-status'?{items:status(this.sql,d.openid,key)}:p==='/buyer-request'?{item:submit(this.sql,catalog,d,key)}:review(this.sql,catalog,d));
@@ -39,6 +43,11 @@ export default {async fetch(req,env){const p=new URL(req.url).pathname;if(p==='/
  if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32)return out({error:'NOT_CONFIGURED'},503);
  const expected=Buffer.from('Bearer '+createHmac('sha256',env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-availability-v1').digest('hex'));const actual=Buffer.from(req.headers.get('Authorization')||'');if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return out({error:'UNAUTHORIZED'},401);
  const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch('https://internal/availability');}
+ if(['/bot/claim','/bot/delivered'].includes(p)&&req.method==='POST'){
+ if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32)return out({error:'NOT_CONFIGURED'},503);
+ const expected=Buffer.from('Bearer '+createHmac('sha256',env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-delivery-v1').digest('hex'));const actual=Buffer.from(req.headers.get('Authorization')||'');if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return out({error:'UNAUTHORIZED'},401);
+ if(env.SHOP_QQ_DELIVERY_ENABLED!=='true')return out({error:'DELIVERY_DISABLED'},503);
+ const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch(new Request('https://internal'+(p==='/bot/claim'?'/buyer-claim':'/buyer-delivered'),{method:'POST',headers:{'Content-Type':'application/json'},body:req.body}));}
  if(['/bot/request','/bot/status'].includes(p)&&req.method==='POST'){
  if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32)return out({error:'NOT_CONFIGURED'},503);
  const expected=Buffer.from('Bearer '+createHmac('sha256',env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-requests-v1').digest('hex'));const actual=Buffer.from(req.headers.get('Authorization')||'');if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return out({error:'UNAUTHORIZED'},401);

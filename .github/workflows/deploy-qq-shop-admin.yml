@@ -26,6 +26,7 @@ jobs:
       - run: node --check src/index.mjs
       - run: node test-orders.mjs
       - run: node test-requests.mjs
+      - run: node test-delivery.mjs
       - name: Deploy administrator-only manual order workflow; no public sales
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -66,6 +67,7 @@ jobs:
                 node --input-type=module -e 'import {createHmac} from '\''node:crypto'\''; const token=createHmac('\''sha256'\'',process.env.SHOP_ADMIN_TOKEN).update('\''niuniu-shop-bot-availability-v1'\'').digest('\''hex'\''); const url='\''https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/availability'\''; const unauth=await fetch(url);if(unauth.status!==401)throw Error('\''Missing bot auth guard'\''); const r=await fetch(url,{headers:{Authorization:'\''Bearer '\''+token}});const d=await r.json();if(!r.ok||!d.ok||d.items?.length!==4||d.items.some(x=>typeof x.available!=='\''boolean'\''||'\''stock'\''in x||'\''cipher'\''in x))throw Error('\''Bad availability response'\''); console.log('\''Scoped bot availability read verified; no stock counts or card values logged'\'');'
                 curl -fsS -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/requests" -o /tmp/shop-requests.json
                 jq -e '.ok and (.items|type=="array")' /tmp/shop-requests.json >/dev/null
+                node --input-type=module -e 'import {createHmac} from "node:crypto";const url="https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/claim";const token=createHmac("sha256",process.env.SHOP_ADMIN_TOKEN).update("niuniu-shop-bot-delivery-v1").digest("hex");for(const [auth,expected] of [["",401],["Bearer "+token,503]]){const r=await fetch(url,{method:"POST",headers:{Authorization:auth,"Content-Type":"application/json"},body:"{}"});if(r.status!==expected)throw Error("Delivery gate unexpected HTTP "+r.status)}console.log("Delivery authorization and disabled production gate verified");'
                 echo "Authenticated inventory, order list and request list verified; no real stock modified."
               fi
               echo "Admin page and unauthorized rejection verified."

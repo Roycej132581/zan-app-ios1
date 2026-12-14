@@ -1,5 +1,5 @@
 import {randomUUID,createHmac} from 'node:crypto';
-import {createOrder} from './orders.mjs';
+import {createOrder,getCard,markSent} from './orders.mjs';
 const one=(db,q,...v)=>db.exec(q,...v).toArray()[0];
 const bad=code=>{throw Error(code)};
 export function initRequests(db){db.exec("CREATE TABLE IF NOT EXISTS qq_requests(id TEXT PRIMARY KEY,buyer_key TEXT NOT NULL,sku TEXT NOT NULL,cents INTEGER NOT NULL,method TEXT NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,order_id TEXT UNIQUE)");db.exec("CREATE INDEX IF NOT EXISTS qq_requests_buyer ON qq_requests(buyer_key,created)");}
@@ -15,3 +15,12 @@ if(one(db,"SELECT COUNT(*) AS n FROM qq_requests WHERE state='requested'").n>=10
 const id=randomUUID();db.exec("INSERT INTO qq_requests(id,buyer_key,sku,cents,method,created,state) VALUES(?,?,?,?,?,?,'requested')",id,k,sku.id,sku.cents,data.method,Date.now());return one(db,"SELECT "+fields+join+" WHERE r.id=?",id);}
 export function listRequests(db){expire(db);return db.exec("SELECT "+fields+join+" ORDER BY r.created DESC LIMIT 100").toArray();}
 export function review(db,catalog,data){expire(db);if(typeof data.id!=='string'||data.id.length>64||!['accept','reject'].includes(data.action)||data.checked!==true)bad('INVALID_INPUT');const r=one(db,'SELECT * FROM qq_requests WHERE id=?',data.id);if(!r||r.state!=='requested')bad('INVALID_STATUS');if(data.action==='reject'){db.exec("UPDATE qq_requests SET state='rejected' WHERE id=?",r.id);return {id:r.id,state:'rejected'};}const o=createOrder(db,catalog,{sku:r.sku,method:r.method,buyer:'QQ申请 '+r.id});db.exec("UPDATE qq_requests SET state='accepted',order_id=? WHERE id=?",o.id,r.id);return{id:r.id,state:'accepted',order_id:o.id};}
+
+// Only a trusted QQ transport provides openid; never accept identity from chat text.
+function ownedPaidOrder(db,data,key){
+ if(typeof data.id!=='string'||! /^[a-f0-9-]{36}$/.test(data.id))bad('INVALID_INPUT');
+ const r=one(db,"SELECT r.order_id,o.status FROM qq_requests r JOIN shop_orders o ON o.id=r.order_id WHERE r.id=? AND r.buyer_key=? AND r.state='accepted'",data.id,keyFor(data.openid,key));
+ if(!r)bad('ORDER_NOT_FOUND');if(!['paid','delivered'].includes(r.status))bad('NOT_PAID');return r.order_id;
+}
+export function claim(db,data,key){const id=ownedPaidOrder(db,data,key);const d=getCard(db,{id},key);return {requestId:data.id,card:d.card};}
+export function delivered(db,data,key){const id=ownedPaidOrder(db,data,key);markSent(db,{id,checked:true});return {requestId:data.id,status:'delivered'};}
