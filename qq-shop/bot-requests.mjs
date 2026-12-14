@@ -1,21 +1,75 @@
 import {supportReply} from './bot-support.mjs';
 import {deliveryReply} from './bot-delivery.mjs';
-import {inventoryReply} from './bot-inventory.mjs';
+import {inventoryReply,readAvailability,renderInventory} from './bot-inventory.mjs';
 const skus={'月卡':'qq-level-month','季卡':'qq-level-quarter','半年卡':'qq-level-half-year','半年':'qq-level-half-year','年卡':'qq-level-year'};
 const methods={'微信':'wechat','支付宝':'alipay','QQ钱包':'qqwallet'};
 const names={'qq-level-month':'月卡','qq-level-quarter':'季卡','qq-level-half-year':'半年卡','qq-level-year':'年卡'};
 const states={requested:'待管理员审核',accepted:'已受理',rejected:'已拒绝',expired:'已过期',pending:'待付款（请勿提前付款）',paid:'已核实到账',delivered:'已发货',cancelled:'已取消'};
-const format=x=>[names[x.sku]+' ¥'+(x.cents/100).toFixed(2),states[x.order_status||x.state]||'处理中','申请编号：'+x.id].join('｜');
+const format=(x,items=[])=>[(items.find(v=>v.id===x.sku)?.name||names[x.sku]||x.sku)+' ¥'+(x.cents/100).toFixed(2),states[x.order_status||x.state]||'处理中','申请编号：'+x.id].join('｜');
+const menus=new Map(),ttl=15*60*1000,maxMenus=1000;
+function menuFor(id){const m=menus.get(id);if(m&&m.until>Date.now())return m;menus.delete(id);return null;}
+function remember(id,items){
+ if(typeof id!=='string'||!id||id.length>256)return;
+ menus.delete(id);
+ while(menus.size>=maxMenus)menus.delete(menus.keys().next().value);
+ menus.set(id,{items,until:Date.now()+ttl,selected:null});
+}
+const paymentHint='支持微信、支付宝、QQ钱包。当前仅登记申请，请勿付款。';
+function selection(item){return '已选择：'+item.name+' · ¥'+(item.cents/100).toFixed(2)+'\n请回复付款方式：支付宝 / 微信 / QQ钱包。\n'+paymentHint;}
+function pick(m,value){
+ if(!m)return null;
+ if(/^[1-9][0-9]{0,2}$/.test(value))return m.items[Number(value)-1]||null;
+ const matches=m.items.filter(x=>x.name===value||x.id===skus[value]);return matches.length===1?matches[0]:null;
+}
 export async function customerReply(message,openid,{availabilityToken,requestToken,deliveryToken,deliveryEnabled=false,supportToken,fetcher=fetch}={}){
  const t=String(message||'').trim();
  const support=await supportReply(t,openid,{supportToken,fetcher});if(support!==null)return support;
  const claim=await deliveryReply(t,openid,{deliveryToken,fetcher,enabled:deliveryEnabled});if(claim!==null)return claim;
- const m=/^购买\s*(月卡|季卡|半年卡|半年|年卡)\s*(微信|支付宝|QQ钱包)$/i.exec(t);
+ const inv={token:availabilityToken,fetcher,onItems:items=>remember(openid,items)};
+ const refresh=async()=>{try{const items=await readAvailability(inv);remember(openid,items);return renderInventory(items);}catch{return '商品列表暂时无法查询，请稍后回复“商品”。请勿提前付款。';}};
+ const direct=/^购买\s*(.+?)\s*(微信|支付宝|QQ钱包)$/i.exec(t);
  const isStatus=/^(我的订单|订单|订单查询|我的申请)$/.test(t);
- if(!m&&!isStatus){if(/^购买$/.test(t))return '请选择套餐及付款方式。\n例如：购买 月卡 微信\n月卡5元／季卡12元／半年卡22元／年卡45元。\n支持微信、支付宝、QQ钱包。当前仅登记申请，请勿付款。\n发送“我的订单”查看自己的申请。';return inventoryReply(t,{token:availabilityToken,fetcher});}
+ const isMenu=/^(商品|套餐|价格|库存|菜单|购买)$/.test(t);
+ if(isMenu){if(availabilityToken)return refresh();return '请选择套餐及付款方式。\n例如：购买 月卡 微信\n'+paymentHint+'\n发送“商品”查看套餐。';}
+ let sku,method,m=menuFor(openid),selected;
+ if(direct){
+  const value=direct[1].trim();
+  method=Object.keys(methods).find(k=>k.toLowerCase()===direct[2].toLowerCase());
+  selected=pick(m,value);
+  if(!selected&&availabilityToken){
+   if(/^\d+$/.test(value))return '商品编号无效或菜单已过期，请重新选择。\n'+await refresh();
+   try{const items=await readAvailability(inv);remember(openid,items);m=menuFor(openid);selected=pick(m,value);}catch{return '暂时无法核实商品，请回复“商品”重试。';}
+  }
+  sku=selected?.id||(!availabilityToken?skus[value]:undefined);
+  if(!sku)return '未找到对应商品，请回复“商品”重新选择。';
+ }else if(Object.hasOwn(methods,t)){
+  if(!m?.selected)return '请先回复“商品”查看列表，再选择商品编号。';
+  selected=m.selected;sku=selected.id;method=t;
+ }else if(!isStatus){
+  const value=t.replace(/^购买\s*/,'').trim();
+  const isNumber=/^\d+$/.test(value);
+  if(isNumber||m&&pick(m,value)||Object.hasOwn(skus,value)||t.startsWith('购买')){
+   if(!m){return '请先查看最新商品菜单，再回复编号。\n'+await refresh();}
+   selected=pick(m,value);
+   if(!selected)return '未找到该商品编号，请回复“商品”刷新。';
+   if(!selected.available)return '该商品暂时缺货，请选择其他商品。';
+   m.selected=selected;return selection(selected);
+  }
+  return inventoryReply(t,inv);
+ }
  if(!requestToken||typeof openid!=='string')return '申请服务暂未连接，请勿提前付款。';
- try{const method=m?Object.keys(methods).find(k=>k.toLowerCase()===m[2].toLowerCase()):null;const r=await fetcher('https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/'+(m?'request':'status'),{method:'POST',headers:{Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify(m?{openid,sku:skus[m[1]],method:methods[method]}:{openid}),redirect:'error',signal:AbortSignal.timeout(5000)});const d=await r.json();if(!r.ok||!d.ok){if(d.error==='NO_STOCK')return '该套餐暂时缺货，未创建申请，请勿付款。';throw Error('REQUEST_FAILED');}
- if(m)return '购买申请记录：\n'+format(d.item)+'\n这不是付款凭证，请勿提前付款。发送“我的订单”查看。';
- return (d.items.length?d.items.map(format).join('\n'):'暂无申请或订单。')+'\n请勿提前付款。';
+ if(!isStatus&&selected){
+  try{
+   const current=(await readAvailability(inv)).find(x=>x.id===selected.id);
+   if(!current||current.name!==selected.name||current.cents!==selected.cents){menus.delete(openid);return '商品信息已更新，请重新选择。\n'+await refresh();}
+   if(!current.available)return '该商品暂时缺货，未创建申请，请勿付款。';
+  }catch{return '暂时无法核实商品，请稍后重新选择。';}
+ }
+ try{
+  const r=await fetcher('https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/'+(isStatus?'status':'request'),{method:'POST',headers:{Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify(isStatus?{openid}:{openid,sku,method:methods[method]}),redirect:'error',signal:AbortSignal.timeout(5000)});
+  const d=await r.json();if(!r.ok||!d.ok){if(d.error==='NO_STOCK')return '该套餐暂时缺货，未创建申请，请勿付款。';throw Error('REQUEST_FAILED');}
+  const items=m?.items||[];
+  if(!isStatus){if(m)m.selected=null;return '购买申请记录：\n'+format(d.item,items)+'\n这不是付款凭证，请勿提前付款。发送“我的订单”查看。';}
+  return (d.items.length?d.items.map(x=>format(x,items)).join('\n'):'暂无申请或订单。')+'\n请勿提前付款。';
  }catch{return '申请服务暂时不可用，请稍后再查询，不要提前付款。';}
 }

@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {customerReply} from './bot-requests.mjs';
+let items=[{id:'qq-level-month',name:'月卡',cents:500,available:true},{id:'qq-level-quarter',name:'季卡',cents:1200,available:false},{id:'qq-level-half-year',name:'半年卡',cents:2200,available:true},{id:'qq-level-year',name:'年卡',cents:4500,available:true},{id:'extra-five',name:'新增商品',cents:800,available:true}];
+let orders=[];
+const fetcher=async(url,opt)=>{
+ if(url.endsWith('/availability'))return Response.json({ok:true,items});
+ if(url.endsWith('/request')){const x=JSON.parse(opt.body);orders.push(x);const item=items.find(i=>i.id===x.sku);return Response.json({ok:true,item:{sku:x.sku,cents:item.cents,state:'requested',id:'mock'}});}
+ throw Error('Unexpected call');
+};
+const opts={availabilityToken:'test',requestToken:'test',fetcher};
+const reply=(msg,id='buyer-A')=>customerReply(msg,id,opts);
+assert.match(await reply('商品'),/5\. 新增商品：¥8.00/);
+assert.match(await reply('2'),/缺货/);
+assert.match(await reply('9'),/未找到/);
+assert.match(await reply('1'),/已选择：月卡/);
+assert.equal(orders.length,0);
+assert.match(await reply('支付宝','buyer-B'),/请先/);
+assert.match(await reply('支付宝'),/待管理员审核/);
+assert.equal(orders[0].sku,'qq-level-month');
+assert.equal(orders[0].method,'alipay');
+assert.match(await reply('5'),/新增商品/);
+assert.match(await reply('微信'),/待管理员审核/);
+assert.equal(orders[1].sku,'extra-five');
+assert.match(await reply('购买 3 QQ钱包'),/待管理员审核/);
+assert.equal(orders[2].sku,'qq-level-half-year');
+assert.match(await reply('购买月卡'),/已选择：月卡/);
+items[0]={...items[0],cents:600};
+assert.match(await reply('支付宝'),/商品信息已更新/);
+assert.equal(orders.length,3);
+assert.match(await reply('1','buyer-C'),/请先查看/);
+assert.equal(orders.length,3);
+assert.match(await reply('1','buyer-C'),/¥6.00/);
+items=[items[4],...items.slice(0,4)];
+assert.match(await reply('支付宝','buyer-C'),/待管理员审核/);
+assert.equal(orders[3].sku,'qq-level-month');
+console.log('Dynamic numbering, buyer isolation, changed prices, stable selection and payment guard passed');
