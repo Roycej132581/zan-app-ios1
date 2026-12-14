@@ -13,7 +13,7 @@ export class Inventory extends DurableObject {
  const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
  try{const declared=Number(req.headers.get('Content-Length')||0);if(declared>1_100_000)return out({error:'TOO_LARGE'},413);const raw=await req.text();if(raw.length>1_100_000)return out({error:'TOO_LARGE'},413);const {sku,cards}=JSON.parse(raw);if(!catalog.variants.some(v=>v.id===sku)||!Array.isArray(cards)||!cards.length||cards.length>500||cards.some(v=>typeof v!=='string'||!v.trim()||v.length>2048||/[\r\n]/.test(v)))return out({error:'INVALID_INPUT'},400);
  const rows=cards.map(v=>{v=v.trim();return [randomUUID(),sku,seal(v,key),createHmac('sha256',key).update(v).digest('hex'),Date.now()]});
- let added=0;this.ctx.storage.transactionSync(()=>{for(const row of rows){added+=this.sql.exec('INSERT OR IGNORE INTO cards(id,sku,cipher,digest,created) VALUES(?,?,?,?,?)',...row).rowsWritten;}});
+ let added=0;this.ctx.storage.transactionSync(()=>{for(const row of rows){this.sql.exec('INSERT OR IGNORE INTO cards(id,sku,cipher,digest,created) VALUES(?,?,?,?,?)',...row);added+=Number(this.sql.exec('SELECT changes() AS n').one().n);}});
  return out({ok:true,added,duplicates:rows.length-added,items:this.stock()});
  }catch{return out({error:'IMPORT_FAILED'},400);}
  }
