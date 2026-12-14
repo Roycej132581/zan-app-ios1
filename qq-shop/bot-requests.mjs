@@ -51,6 +51,7 @@ export async function customerReply(message,openid,{availabilityToken,requestTok
   if(isNumber||m&&pick(m,value)||Object.hasOwn(skus,value)||t.startsWith('购买')){
    if(!m){return '请先查看最新商品菜单，再回复编号。\n'+await refresh();}
    selected=pick(m,value);
+   m.selected=null;
    if(!selected)return '未找到该商品编号，请回复“商品”刷新。';
    if(!selected.available)return '该商品暂时缺货，请选择其他商品。';
    m.selected=selected;return selection(selected);
