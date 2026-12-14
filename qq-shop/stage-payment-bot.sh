@@ -1,0 +1,68 @@
+#!/bin/sh
+# Prepare bot payment capabilities only after worker authorization is configured and checkout is paused.
+# Does not resume checkout or create an order.
+set -eu
+umask 077
+repo=/opt/niuniu-qq-shop
+envfile=/etc/niuniu-qq-shop/runtime.env
+name=niuniu-qq-shop
+revision=2926dd7d9878cf3a860f081f709576d25e958101
+test -s "$envfile"
+test "$(docker inspect -f '{{.State.Running}}' "$name")" = true
+# Stop before making changes if the existing container has custom mounts or host networking.
+test "$(docker inspect -f '{{len .Mounts}}' "$name")" = 0
+test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$name")" = bridge || test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$name")" = default
+test "$(git -C "$repo" remote get-url origin)" = https://github.com/Roycej132581/zan-app-ios1.git
+git -C "$repo" fetch origin niuniu-qq-shop
+git -C "$repo" merge-base --is-ancestor "$revision" FETCH_HEAD
+# Require the worker to be configured, with new checkout still paused.
+docker exec "$name" node --input-type=module -e '
+const base="https://niuniu-qq-shop-admin.roycej132.workers.dev";
+async function check(path,token,expected){
+ if(!/^[a-f0-9]{64}$/.test(token||""))throw Error("MISSING_SCOPED_TOKEN");
+ const r=await fetch(base+path,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:"{}",redirect:"error",signal:AbortSignal.timeout(15000)});
+ const d=await r.json();
+ if(r.status!==400||d.error!==expected)throw Error("STAGE_PRECHECK_"+r.status+"_"+(typeof d.error==="string"&&/^[A-Z_]{1,50}$/.test(d.error)?d.error:"UNKNOWN"));
+}
+await check("/bot/checkout",process.env.SHOP_BOT_REQUEST_TOKEN,"PAYMENT_PAUSED");
+await check("/bot/claim",process.env.SHOP_BOT_DELIVERY_TOKEN,"INVALID_INPUT");
+console.log("WORKER_READY_CHECKOUT_PAUSED");
+'
+tmp="$(mktemp -d)"
+backup="$name-backup-$(date +%s)"
+tag="niuniu-qq-shop:v1.6-$(printf '%s' "$revision" | cut -c1-8)"
+renamed=0
+stopped=0
+success=0
+cleanup(){
+  if [ "$success" -ne 1 ]; then
+    if [ "$renamed" -eq 1 ]; then
+      docker rm -f "$name" >/dev/null 2>&1 || true
+      docker rename "$backup" "$name" >/dev/null && docker start "$name" >/dev/null || echo ROLLBACK_NEEDS_ATTENTION
+    elif [ "$stopped" -eq 1 ]; then docker start "$name" >/dev/null || true
+    fi
+    echo UPDATE_NOT_COMPLETED
+  fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
+git -C "$repo" archive "$revision" | tar -x -C "$tmp"
+docker build -t "$tag" -f "$tmp/qq-shop/Dockerfile" "$tmp"
+docker stop "$name" >/dev/null
+stopped=1
+docker rename "$name" "$backup"
+renamed=1
+docker run -d --name "$name" --restart unless-stopped --env-file "$envfile" -e SHOP_PAYMENT_ENABLED=true -e SHOP_PAYMENT_VERIFIED=true -e SHOP_QQ_DELIVERY_ENABLED=true --log-opt max-size=10m --log-opt max-file=3 "$tag" >/dev/null
+i=0
+while [ "$i" -lt 20 ]; do
+  if docker logs "$name" 2>&1 | grep -q 'Shopping bot READY' && [ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ]; then
+    success=1
+    echo BOT_PAYMENT_CAPABILITIES_READY_CHECKOUT_PAUSED
+    echo "Previous container retained stopped: $backup"
+    exit 0
+  fi
+  i=$((i+1))
+  sleep 3
+done
+exit 1
