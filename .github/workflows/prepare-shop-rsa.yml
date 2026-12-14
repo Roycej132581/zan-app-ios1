@@ -1,0 +1,57 @@
+name: Prepare merchant RSA keys securely
+on:
+  push:
+    branches: [niuniu-qq-shop]
+    paths: ['.github/workflows/prepare-shop-rsa.yml']
+permissions:
+  contents: read
+concurrency:
+  group: niuniu-shop-admin
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: qq-shop-admin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate isolated merchant key once, keep payment disabled
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          url=https://niuniu-qq-shop-admin.roycej132.workers.dev
+          curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/payment-config" -o "$tmp/config"
+          jq -e '.ok and (.accepting==false) and (.verified==false) and (.paused==true) and (.deliveryEnabled==false)' "$tmp/config" >/dev/null
+          npx --yes wrangler@4 secret list --config wrangler.jsonc > "$tmp/names"
+          jq -e 'any(.[]; .name=="SHOP_ADMIN_TOKEN") and any(.[]; .name=="SHOP_CARD_KEY") and (any(.[]; (.name|startswith("SHOP_PAYMENT_")) or .name=="SHOP_QQ_DELIVERY_ENABLED")|not)' "$tmp/names" >/dev/null
+          node --input-type=module - "$tmp" <<'JS'
+          import {generateKeyPairSync} from 'node:crypto';
+          import {writeFileSync} from 'node:fs';
+          import {join} from 'node:path';
+          const dir=process.argv[2];
+          const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
+          writeFileSync(join(dir,'secrets.json'),JSON.stringify({SHOP_PAYMENT_PID:'M202611010920829a3c',SHOP_PAYMENT_PRIVATE_KEY:privateKey,SHOP_PAYMENT_MERCHANT_PUBLIC_KEY:publicKey}),{mode:0o600});
+          writeFileSync(join(dir,'merchant-public.pem'),publicKey,{mode:0o600});
+          JS
+          npx --yes wrangler@4 secret bulk "$tmp/secrets.json" --config wrangler.jsonc
+          npx --yes wrangler@4 secret list --config wrangler.jsonc > "$tmp/names-after"
+          jq -e 'any(.[]; .name=="SHOP_PAYMENT_PRIVATE_KEY") and any(.[]; .name=="SHOP_PAYMENT_MERCHANT_PUBLIC_KEY") and any(.[]; .name=="SHOP_PAYMENT_PID") and (any(.[]; .name=="SHOP_PAYMENT_VERIFIED" or .name=="SHOP_PAYMENT_ENABLED")|not)' "$tmp/names-after" >/dev/null
+          curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/payment-config" -o "$tmp/config"
+          jq -e '.ok and (.accepting==false) and (.verified==false) and (.paused==true) and (.deliveryEnabled==false)' "$tmp/config" >/dev/null
+          echo MERCHANT_PUBLIC_KEY_BEGIN
+          cat "$tmp/merchant-public.pem"
+          echo MERCHANT_PUBLIC_KEY_END
+          echo 'Private key stored exclusively in Worker secret storage. Payment remains disabled.'
