@@ -6,8 +6,8 @@ export async function readAvailability({token,fetcher=fetch}={}){
  if(!r.ok||!d.ok||!Array.isArray(d.items)||d.items.length>100||d.items.some(x=>!x||typeof x.id!=='string'||!/^[A-Za-z0-9_-]{1,80}$/.test(x.id)||typeof x.name!=='string'||!x.name.trim()||x.name.length>80||/[\r\n]/.test(x.name)||!Number.isSafeInteger(x.cents)||x.cents<=0||typeof x.available!=='boolean')||new Set(d.items.map(x=>x.id)).size!==d.items.length)throw Error('BAD_AVAILABILITY');
  return d.items.map(({id,name,cents,available})=>({id,name,cents,available}));
 }
-export function renderInventory(items){
- return ['QQ等级加速 · 商品菜单',...items.map((x,i)=>(i+1)+'. '+x.name+'：¥'+(x.cents/100).toFixed(2)+' · '+(x.available?'有库存':'暂时缺货')),items.length?'回复商品编号选择，例如：1。':'暂无商品。','回复“商品”刷新列表。','暂未开放自助付款，请勿提前付款。'].join('\n');
+export function renderInventory(items,{paymentEnabled=false}={}){
+ return ['QQ等级加速 · 商品菜单',...items.map((x,i)=>(i+1)+'. '+x.name+'：¥'+(x.cents/100).toFixed(2)+' · '+(x.available?'有库存':'暂时缺货')),items.length?'回复商品编号选择，例如：1。':'暂无商品。','回复“商品”刷新列表。',(paymentEnabled?'仅支持支付宝，以系统返回的付款链接为准。未付款可发送“取消支付”。':'暂未开放自助付款，请勿提前付款。')].join('\n');
 }
 export async function inventoryReply(message,{token,fetcher=fetch,onItems=()=>{}}={}){
  const text=String(message||'').trim();
