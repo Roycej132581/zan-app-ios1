@@ -24,6 +24,10 @@ jobs:
           }
           const c=await get('payment-config');
           const overview=await get('overview');
+          console.log('BOT_RUNTIME='+JSON.stringify((overview.runtime||[]).map(x=>({mode:x.mode,state:x.state}))));
+          const compare=await fetch(base+'/api/payment-diagnostic',{method:'POST',headers:{Authorization:'Bearer '+process.env.SHOP_ADMIN_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({checked:true,compareQuery:true}),redirect:'error',signal:AbortSignal.timeout(55000)});
+          const comp=await compare.json();
+          console.log('QUERY_COMPARISON='+JSON.stringify(comp.queryComparison||{available:false,error:comp.error||'OLD_DEPLOYMENT_RESPONSE'}));
           console.log('BOT_STATE='+ (overview.bot?.state||overview.runtime?.state||'SEE_RELEASE_EVIDENCE'));
           console.log('ACCEPTING='+c.accepting+' PAUSED='+c.paused+' DELIVERY='+c.deliveryEnabled);
           const d=await get('payment-orders');
