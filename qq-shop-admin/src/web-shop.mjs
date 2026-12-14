@@ -1,0 +1,33 @@
+import {createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
+const keyOK=e=>typeof e.SHOP_WEB_INVITE_KEY==='string'&&/^[a-f0-9]{64}$/.test(e.SHOP_WEB_INVITE_KEY);
+const sign=(p,e)=>createHmac('sha256',Buffer.from(e.SHOP_WEB_INVITE_KEY,'hex')).update('web-invite-v1:'+p).digest('hex');
+export const enabled=e=>keyOK(e)&&e.SHOP_WEB_CHECKOUT_ENABLED==='true'&&e.SHOP_PAYMENT_ENABLED==='true'&&e.SHOP_PAYMENT_VERIFIED==='true'&&e.SHOP_QQ_DELIVERY_ENABLED==='true';
+export function issueInvite(e,now=Date.now()){if(!enabled(e))throw Error('WEB_DISABLED');const p=randomBytes(32).toString('hex')+'.'+now;return p+'.'+sign(p,e)}
+export function verifyInvite(t,e,now=Date.now()){if(!keyOK(e)||typeof t!=='string'||! /^[a-f0-9]{64}\.[0-9]{13}\.[a-f0-9]{64}$/.test(t))return null;const [id,ts,sig]=t.split('.');if(!timingSafeEqual(Buffer.from(sig,'hex'),Buffer.from(sign(id+'.'+ts,e),'hex')))return null;const age=now-Number(ts);if(age<0||age>30*86400000)return null;return {openid:'web_'+id,canBuy:age<=15*60000}}
+const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v);
+export async function webRoute(req,e,{stub,html,headers={},adminAuthorized=false,now=Date.now()}){
+ const url=new URL(req.url),p=url.pathname,h={...headers,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'};
+ const out=(d,status=200)=>Response.json(d,{status,headers:h});
+ if(p==='/shop'&&req.method==='GET')return new Response(html,{headers:{...h,'Content-Type':'text/html; charset=utf-8'}});
+ if(p==='/shop/api/catalog'&&req.method==='GET'){try{const r=await stub.fetch('https://internal/availability'),d=await r.json();if(!r.ok||!d.ok||!Array.isArray(d.items))throw Error();return out({ok:true,items:d.items.map(({id,name,cents,available})=>({id,name,cents,available:available===true})),pilot:enabled(e)})}catch{return out({error:'CATALOG_UNAVAILABLE'},503)}}
+ if(req.method!=='POST')return out({error:'NOT_FOUND'},404);
+ if(req.headers.get('Origin')!==url.origin)return out({error:'INVALID_ORIGIN'},403);
+ if(p==='/api/web-invite'){if(!adminAuthorized||typeof e.SHOP_ADMIN_TOKEN!=='string'||e.SHOP_ADMIN_TOKEN.length<32)return out({error:'UNAUTHORIZED'},401);if(!enabled(e))return out({error:'WEB_DISABLED'},503);return out({ok:true,link:url.origin+'/shop#invite='+issueInvite(e,now)})}
+ const paths={'/shop/api/checkout':'/web-checkout','/shop/api/status':'/buyer-status','/shop/api/cancel':'/buyer-cancel','/shop/api/claim':'/buyer-claim','/shop/api/delivered':'/buyer-delivered'};
+ if(!Object.hasOwn(paths,p))return out({error:'NOT_FOUND'},404);
+ const auth=req.headers.get('Authorization')||'',i=auth.startsWith('Bearer ')?verifyInvite(auth.slice(7),e,now):null;
+ if(!i)return out({error:'UNAUTHORIZED'},401);
+ if(p.endsWith('/checkout')&&(!i.canBuy||!enabled(e)))return out({error:'WEB_DISABLED_OR_EXPIRED'},403);
+ try{
+ if(!/^application\/json(?:;|$)/i.test(req.headers.get('Content-Type')||'')||Number(req.headers.get('Content-Length')||0)>1024)return out({error:'INVALID_INPUT'},400);
+ const raw=await req.text();if(raw.length>1024)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);
+ if(!d||typeof d!=='object'||Array.isArray(d))return out({error:'INVALID_INPUT'},400);
+ const data={openid:i.openid};
+ if(p.endsWith('/checkout')){if(typeof d.sku!=='string'||!/^qq-level-[a-z-]{1,32}$/.test(d.sku)||!Number.isSafeInteger(d.cents)||d.cents<1)return out({error:'INVALID_INPUT'},400);data.sku=d.sku;data.cents=d.cents}
+ else if(!p.endsWith('/status')){if(!uuid(d.id))return out({error:'INVALID_INPUT'},400);data.id=d.id}
+ const r=await stub.fetch(new Request('https://internal'+paths[p],{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})),v=await r.json();
+ if(!r.ok)return out({error:typeof v.error==='string'&&/^[A-Z_]{1,60}$/.test(v.error)?v.error:'REQUEST_FAILED'},r.status);
+ if(p.endsWith('/checkout')&&v.payUrl){const u=new URL(v.payUrl);if(u.origin!=='https://pay.336sc.cn'||u.username||u.password||u.hash||u.search||!/^\/cashier\/[A-Za-z0-9_-]{1,64}$/.test(u.pathname))return out({error:'INVALID_CASHIER_URL'},502)}
+ return out(v);
+ }catch{return out({error:'REQUEST_FAILED'},400)}
+}
