@@ -85,3 +85,38 @@ test('standalone group-linked pickup uses receipt and original browser session, 
  assert.equal(elem('secret').value,'');
  assert.equal(elem('cardPanel').hidden,true);
 });
+
+test('pickup page recovers directly using the private ID when gateway receipts are unavailable',async()=>{
+ const html=readFileSync(new URL('./src/shop-pickup.html',import.meta.url),'utf8');
+ const elements={},history=[];
+ const elem=k=>elements[k]??={value:'',hidden:true,focus(){},select(){}};
+ let orderStatus='pending';
+ const fetcher=async(path,options)=>{
+  history.push([path,options]);
+  if(path.endsWith('/catalog'))return Response.json({ok:true,receiptEnabled:false});
+  if(path.endsWith('/status'))return Response.json({ok:true,items:[{id,order_status:orderStatus}]});
+  if(path.endsWith('/claim'))return Response.json({ok:true,requestId:id,card:'DEMO-CARD'});
+  return Response.json({ok:true});
+ };
+ vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],{
+  document:{getElementById:elem},window:{addEventListener(){}},AbortSignal,fetch:fetcher
+ });
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(elem('recovery').open,true);
+ assert.equal(elem('claim').disabled,true);
+ await elem('claimById').onclick();
+ assert.equal(history.length,1);
+ elem('pickup').value=token;
+ await elem('claimById').onclick();
+ assert.equal(history.length,2);
+ assert.equal(elem('cardPanel').hidden,true);
+ orderStatus='paid';
+ await elem('claimById').onclick();
+ assert.equal(elem('secret').value,'DEMO-CARD');
+ assert.equal(elem('pickup').value,'');
+ assert.deepEqual(history.slice(2).map(([path,o])=>[path,o.headers.Authorization,JSON.parse(o.body)]),[
+  ['/shop/api/status','Bearer '+token,{}],
+  ['/shop/api/claim','Bearer '+token,{id}],
+  ['/shop/api/delivered','Bearer '+token,{id}]
+ ]);
+});

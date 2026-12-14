@@ -46,6 +46,8 @@ jobs:
           npx --yes wrangler@4 secret list --config wrangler.jsonc > "$tmp/secret-names"
           jq -e 'any(.[]; .name=="SHOP_ADMIN_TOKEN") and any(.[]; .name=="SHOP_CARD_KEY")' "$tmp/secret-names" >/dev/null
           jq 'map(.name) | map(select(test("^SHOP_(WEB_(INVITE_KEY|PUBLIC_ENABLED|CHECKOUT_ENABLED|CLAIM_ENABLED)|ALIPAY_RECEIPT_(VERIFIED|FIELD)|TURNSTILE_(SITE_KEY|SECRET)|GROUP_PAID_REPLY_ENABLED)$")))' "$tmp/secret-names"
+          turnstile_code="$(curl -sS --max-time 15 -o "$tmp/turnstile" -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/challenges/widgets?per_page=5")"
+          echo "TURNSTILE_WIDGET_LIST_HTTP=$turnstile_code"
           npx --yes wrangler@4 versions upload --keep-vars --tag qq-alipay-pickup-candidate --message "QQ pickup release candidate, no traffic change" --config wrangler.jsonc | tee "$tmp/upload"
           config "$tmp/after"
           jq -e --slurpfile before "$tmp/before" '(.accepting==$before[0].accepting) and (.paused==$before[0].paused) and (.verified==$before[0].verified) and (.deliveryEnabled==$before[0].deliveryEnabled)' "$tmp/after" >/dev/null

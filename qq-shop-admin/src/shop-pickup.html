@@ -18,8 +18,8 @@ button{min-height:44px;padding:10px 16px;border:0;border-radius:12px;background:
 <form id="receiptForm" autocomplete="off">
 <label for="receipt">支付宝交易订单号</label>
 <input id="receipt" inputmode="numeric" type="text" maxlength="64" autocomplete="off" spellcheck="false" required placeholder="粘贴支付宝账单里的订单号">
-<details><summary>换了浏览器？补填私人提取 ID</summary>
-<label for="pickup">私人提取 ID（如需要）</label><input id="pickup" type="password" autocomplete="off" spellcheck="false" maxlength="150" placeholder="粘贴付款前保存的提取 ID"></details>
+<details id="recovery"><summary>换了浏览器，或账单号查不到？用私人提取 ID</summary>
+<label for="pickup">私人提取 ID（如需要）</label><input id="pickup" type="password" autocomplete="off" spellcheck="false" maxlength="150" placeholder="粘贴付款前保存的提取 ID"><button id="claimById" class="secondary" type="button">用私人提取 ID 领卡</button></details>
 <div class="row"><button id="claim" disabled type="submit">提取卡密</button><button id="clear" class="secondary" type="button">清除本页</button></div>
 </form>
 <p id="message" role="status" aria-live="polite">正在检查支付宝订单号提取是否开放…</p>
@@ -40,35 +40,52 @@ const errors={
  UNAUTHORIZED:'请用下单时的浏览器打开，或补填原私人提取 ID。',
  RECEIPT_NOT_READY:'订单还在核实到账，请稍后再试，不要重复付款。',
  RECEIPT_MISMATCH:'这个支付宝订单号与本次购买不匹配。',
- RECEIPT_FIELD_UNAVAILABLE:'本单暂不能使用支付宝订单号提取，请用原私人提取 ID 查单。',
- RECEIPT_RATE_LIMIT:'请稍等 10 秒再试。', RECEIPT_UNAVAILABLE:'支付宝订单号提取暂未开放。'
+ RECEIPT_FIELD_UNAVAILABLE:'本单暂不能使用支付宝订单号提取，请用本页的私人提取 ID 领卡。',
+ RECEIPT_RATE_LIMIT:'请稍等 10 秒再试。', RECEIPT_UNAVAILABLE:'请改用私人提取 ID 领卡。', ORDER_NOT_FOUND:'未找到该提取 ID 对应的订单。', NOT_PAID:'订单尚未到账，请勿重复付款。'
 };
 async function api(path,data,token){
  const headers={'Content-Type':'application/json'};if(token)headers.Authorization='Bearer '+token;
  const r=await fetch('/shop/api/'+path,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers,body:JSON.stringify(data),signal:AbortSignal.timeout(15000)});
- const d=await r.json();if(!r.ok||!d.ok)throw Error(errors[d.error]||'暂时无法提取，请稍后重试。');return d;
+ const d=await r.json();if(!r.ok||!d.ok)throw Object.assign(Error(errors[d.error]||'暂时无法提取，请稍后重试。'),{code:d.error});return d;
 }
 function clear(){
  generation++;busy=false;el('receipt').value='';el('pickup').value='';
- el('secret').value='';el('cardPanel').hidden=true;el('claim').disabled=!enabled;
+ el('secret').value='';el('cardPanel').hidden=true;el('claim').disabled=!enabled;el('claimById').disabled=false;
 }
 el('clear').onclick=()=>{clear();say('已清除本页内容。');el('receipt').focus();};
-el('receiptForm').onsubmit=async e=>{
- e.preventDefault();if(busy||!enabled)return;
+async function redeem(byId){
+ if(busy||(!byId&&!enabled))return;
  const receipt=el('receipt').value.trim(),token=el('pickup').value.trim();
- if(!/^[0-9]{16,64}$/.test(receipt)){say('请输入支付宝交易详情里的完整数字订单号。');return;}
- if(token&&!validToken(token)){say('私人提取 ID 格式不对，请核对。');return;}
- const attempt=++generation;busy=true;el('claim').disabled=true;el('secret').value='';el('cardPanel').hidden=true;say('正在核对支付宝到账…');
+ if(!byId&&!/^[0-9]{16,64}$/.test(receipt)){say('请输入支付宝交易详情里的完整数字订单号。');return;}
+ if((byId||token)&&!validToken(token)){say('请输入完整的私人提取 ID。');el('pickup').focus();return;}
+ const attempt=++generation;busy=true;el('claim').disabled=true;el('claimById').disabled=true;el('secret').value='';el('cardPanel').hidden=true;say(byId?'正在查询已付款订单…':'正在核对支付宝到账…');
  try{
-  const d=await api('receipt-claim',{receipt},token);
+  let d;
+  if(byId){
+   const result=await api('status',{},token);
+   if(attempt!==generation)return;
+   if(!Array.isArray(result.items))throw Error('暂时无法查询，请稍后重试。');
+   const paid=result.items.filter(x=>validId(x.id)&&['paid','delivered'].includes(x.order_status));
+   if(!paid.length)throw Error(result.items.length?'当前没有可领取的已付款订单。已付款请稍后刷新，不要重新付款。':'未找到该提取 ID 对应的订单。');
+   if(paid.length!==1)throw Error('此 ID 有多笔已付款订单，请从下方商品页逐笔领取。');
+   d=await api('claim',{id:paid[0].id},token);
+   if(d.requestId!==paid[0].id)throw Error('领取响应异常，请稍后重试。');
+  }else d=await api('receipt-claim',{receipt},token);
   if(attempt!==generation)return;
   if(!validId(d.requestId)||typeof d.card!=='string'||!d.card.trim()||d.card.length>4096)throw Error('暂时无法提取，请稍后重试。');
   el('receipt').value='';el('pickup').value='';el('secret').value=d.card;el('cardPanel').hidden=false;
   say('卡密已提取，请复制保存。');
   try{await api('delivered',{id:d.requestId},token);}catch{}
- }catch(e){if(attempt===generation)say(e.message);}
- finally{if(attempt===generation){busy=false;el('claim').disabled=!enabled;}}
-};
+ }catch(e){
+  if(attempt===generation){
+   if(['RECEIPT_FIELD_UNAVAILABLE','RECEIPT_UNAVAILABLE','UNAUTHORIZED'].includes(e.code))el('recovery').open=true;
+   say(e.message);
+  }
+ }
+ finally{if(attempt===generation){busy=false;el('claim').disabled=!enabled;el('claimById').disabled=false;}}
+}
+el('receiptForm').onsubmit=e=>{e.preventDefault();return redeem(false);};
+el('claimById').onclick=()=>redeem(true);
 el('copyCard').onclick=async()=>{
  if(el('cardPanel').hidden||!el('secret').value)return;
  try{await navigator.clipboard.writeText(el('secret').value);say('已复制卡密。');}
@@ -78,6 +95,7 @@ window.addEventListener('pagehide',clear);
 (async()=>{try{
  const r=await fetch('/shop/api/catalog',{cache:'no-store',redirect:'error'}), d=await r.json();
  enabled=r.ok&&d.ok&&d.receiptEnabled===true;el('claim').disabled=!enabled;
- say(enabled?'请粘贴支付宝交易订单号。':'支付宝订单号提取暂未开放。已有私人提取 ID 的买家可用下方链接查单。');
+ if(!enabled)el('recovery').open=true;
+ say(enabled?'请粘贴支付宝交易订单号。':'支付宝订单号提取暂未开放，请使用私人提取 ID。');
  }catch{say('暂时无法连接，请稍后重试。');}})();
 </script></body></html>
