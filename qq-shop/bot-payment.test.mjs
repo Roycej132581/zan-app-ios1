@@ -11,7 +11,7 @@ test('numbered menu to Alipay checkout with validated product price and approved
  }};
  const reply=t=>customerReply(t,'payment-buyer',opts);
  assert.match(await reply('商品'),/1\. 月卡/);
- assert.match(await reply('1'),/支付宝支持在线付款/);
+ assert.match(await reply('1'),/仅支持支付宝，以实际返回的付款链接为准/);
  assert.match(await reply('支付宝'),/https:\/\/pay\.336sc\.cn\/cashier\/mock-order/);
  assert.equal(checkout,1);
 });
