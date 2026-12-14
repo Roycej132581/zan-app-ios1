@@ -1,0 +1,22 @@
+name: QQ shop payment V2 mock tests
+on:
+  push:
+    branches: [niuniu-qq-shop-payment-v2]
+    paths:
+      - 'qq-shop/payment-mengbai-v2*.mjs'
+      - '.github/workflows/qq-shop-payment-v2-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mock-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test qq-shop/payment-mengbai-v2.test.mjs
