@@ -7,7 +7,7 @@ import {initRequests,status,submit,listRequests,review,claim,delivered} from './
 import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './support.mjs';
 import {initMonitor,record,overview} from './monitor.mjs';
 import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,paymentService} from './payments.mjs';
-import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck} from './payment-pilot.mjs';
+import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck,pilotReleaseEvidence} from './payment-pilot.mjs';
 import {callbackParams,reconcileBatch,serialQueue,reconcileOwned} from './payment-recovery.mjs';
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
 const out=(d,status=200)=>Response.json(d,{status,headers});
@@ -52,10 +52,10 @@ export class Inventory extends DurableObject {
  return out({ok:true,...await clientFor(this.env,{diagnostic:true}).merchantCheck()});
  }catch(e){const allowed=['NOT_CONFIGURED','PAYMENT_HTTP_ERROR','INVALID_RESPONSE_SIGNATURE','PAYMENT_REJECTED','MERCHANT_MISMATCH','MERCHANT_KEY_INVALID','PLATFORM_KEY_INVALID','PAYMENT_SIGN_FAILED','PAYMENT_CANONICAL_FAILED','PAYMENT_RSA_IMPORT_FAILED','PAYMENT_RSA_OPERATION_FAILED','PAYMENT_SIGNATURE_ENCODING_FAILED','PAYMENT_NETWORK_FAILED','PAYMENT_NETWORK_TIMEOUT','PAYMENT_HTTP_REDIRECT','PAYMENT_HTTP_FORBIDDEN','PAYMENT_HTTP_RATE_LIMIT','PAYMENT_RESPONSE_FORMAT'];return out({error:allowed.includes(e.message)?e.message:'PAYMENT_DIAGNOSTIC_FAILED'},400);}
  }
- if(p==='/payment-config'&&req.method==='GET')return out({ok:true,...paymentConfiguration(this.env,this.sql)});
+ if(p==='/payment-config'&&req.method==='GET')return out({ok:true,...paymentConfiguration(this.env,this.sql),releaseEvidence:pilotReleaseEvidence(await pilotStatus(this.ctx.storage))});
  if(p==='/payment-orders'&&req.method==='GET')return out({ok:true,items:listGatewayPayments(this.sql)});
  if(p==='/payment-control'&&req.method==='POST'){
- try{const raw=await req.text();if(raw.length>256)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);return out({ok:true,...this.ctx.storage.transactionSync(()=>setPaymentPaused(this.sql,this.env,d))});}catch{return out({error:'PAYMENT_CONTROL_REJECTED'},400);}
+ try{const raw=await req.text();if(raw.length>256)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);if(d.paused===false&&!pilotReleaseEvidence(await pilotStatus(this.ctx.storage)).settlementEvidence)return out({error:'PILOT_EVIDENCE_REQUIRED'},409);return out({ok:true,...this.ctx.storage.transactionSync(()=>setPaymentPaused(this.sql,this.env,d))});}catch{return out({error:'PAYMENT_CONTROL_REJECTED'},400);}
  }
  if((p==='/buyer-checkout'&&req.method==='POST')||(p==='/payment-notify'&&req.method==='GET')||(p==='/payment-reconcile'&&req.method==='POST')){
  if(p==='/buyer-checkout'?!paymentEnabled(this.env):!settlementEnabled(this.env))return out({error:'PAYMENT_DISABLED'},503);

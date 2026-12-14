@@ -19,9 +19,9 @@ $('pilotCreate').onclick=async()=>{if(!confirm('确认创建真实 ¥0.01 测试
 $('pilotRefresh').onclick=async()=>{try{await refreshPilot()}catch(e){payMsg(e.message)}};
 async function refreshPayment(){
  const d=await request('payment-config'),root=$('payConfig');root.replaceChildren();
- const fields=[['接口协议',d.protocol],['服务端密钥配置',d.configured?'已配置':'未配置'],['正式验证',d.verified?'通过':'未通过'],['部署开关',d.deploymentEnabled?'开启':'关闭'],['新付款订单',d.accepting?'开放':'暂停'],['QQ领取卡密',d.deliveryEnabled?'已配置':'关闭']];
+ const fields=[['接口协议',d.protocol],['服务端密钥配置',d.configured?'已配置':'未配置'],['实付到账验证',d.releaseEvidence?.paid?'通过':'未通过'],['定时查单验证',d.releaseEvidence?.scheduled?'通过':'未通过'],['真实自动回调',d.releaseEvidence?.callback?'通过':'尚未验证'],['正式验证开关',d.verified?'开启':'关闭'],['部署开关',d.deploymentEnabled?'开启':'关闭'],['新付款订单',d.accepting?'开放':'暂停'],['QQ领取卡密',d.deliveryEnabled?'已配置':'关闭']];
  for(const [k,v] of fields){const row=document.createElement('div');row.className='item';const a=document.createElement('span'),b=document.createElement('strong');a.textContent=k;b.textContent=v;row.append(a,b);root.append(row)}
- $('checkPay').disabled=!d.configured;$('pausePay').disabled=d.paused;$('resumePay').disabled=!d.paused||!d.configured||!d.verified||!d.deploymentEnabled;
+ $('checkPay').disabled=!d.configured;$('pausePay').disabled=d.paused;$('resumePay').disabled=!d.paused||!d.configured||!d.verified||!d.deploymentEnabled||!d.releaseEvidence?.settlementEvidence;
  await refreshPilot(d.configured&&!d.verified&&!d.deploymentEnabled);
  const data=await request('payment-orders'),list=$('payOrders');list.replaceChildren();const state={creating:'正在创建',review:'异常待核对',pending:'待付款',paid:'已到账'};
  for(const o of data.items){const box=document.createElement('div');box.className='item';box.style.display='block';box.style.overflowWrap='anywhere';const p=document.createElement('p');p.textContent=(state[o.state]||o.state)+' · ¥'+(o.cents/100).toFixed(2)+' · '+o.order_id+(o.trade_no?' · '+o.trade_no:'');box.append(p);

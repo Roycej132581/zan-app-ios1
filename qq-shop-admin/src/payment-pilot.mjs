@@ -63,3 +63,10 @@ export async function pilotScheduledCheck(storage,client,now=Date.now){
  const current=await storage.get(slot);current.scheduledCheck=mark;await storage.put(slot,current);
  return {checked:true,verified:mark.verified};
 }
+
+ // Distinguish evidence of merchant settlement from a successful platform push.
+export function pilotReleaseEvidence(p){
+ const paid=p?.state==='paid'&&p.cents===1&&p.queryVerified===true;
+ const scheduled=paid&&p.scheduledCheck?.verified===true;
+ return {paid:!!paid,scheduled:!!scheduled,callback:!!(paid&&p.callbackVerified===true),settlementEvidence:!!(paid&&scheduled)};
+}

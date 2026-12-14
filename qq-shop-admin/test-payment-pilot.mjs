@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck} from './src/payment-pilot.mjs';
+import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck,pilotReleaseEvidence} from './src/payment-pilot.mjs';
 const store=()=>{const m=new Map();return {get:async k=>m.get(k),put:async(k,v)=>m.set(k,structuredClone(v))}};
 test('isolated single-cent pilot only creates once, requires explicit acknowledgement, verifies query and callback',async()=>{
  const s=store();let creates=0;
@@ -32,4 +32,12 @@ test('scheduled verification checks only existing paid pilot and never creates a
  assert.equal((await pilotStatus(s)).scheduledCheck.verified,true);
  assert.deepEqual(await pilotScheduledCheck(s,client),{checked:false});
  assert.equal(creates,1);assert.equal(queries,2);
+});
+
+test('release evidence requires paid and scheduled proof and never mislabels polling as a verified callback',()=>{
+ assert.equal(pilotReleaseEvidence(null).settlementEvidence,false);
+ const p={state:'paid',cents:1,queryVerified:true,callbackVerified:false};
+ assert.equal(pilotReleaseEvidence(p).settlementEvidence,false);
+ assert.deepEqual(pilotReleaseEvidence({...p,scheduledCheck:{verified:true}}),{paid:true,scheduled:true,callback:false,settlementEvidence:true});
+ assert.equal(pilotReleaseEvidence({...p,cents:2,scheduledCheck:{verified:true}}).settlementEvidence,false);
 });
