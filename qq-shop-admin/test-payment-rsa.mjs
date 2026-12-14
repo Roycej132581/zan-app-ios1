@@ -16,7 +16,7 @@ function mock({status='1',change={},payUrl='https://pay.336sc.cn/cashier/test-tr
   calls++;
   assert.equal(options.method,'POST');
   assert.equal(options.redirect,'error');
-  const req=Object.fromEntries(options.body);
+  const req=Object.fromEntries(new URLSearchParams(options.body));
   assert.equal(req.pid,pid);
   assert.ok(verifyFields(req,merchant.publicKey));
   if(url.endsWith('/api/pay/create')){
@@ -82,7 +82,7 @@ test('merchant diagnostic uses only read-only API and validates signed PID',asyn
  for(const mismatch of [false,true]){
  let calls=0;
  const client=createPaymentClient({...config,enabled:true,fetcher:async(url,opts)=>{
- calls++;assert.ok(url.endsWith('/api/merchant/info'));const req=Object.fromEntries(opts.body);assert.ok(verifyFields(req,merchant.publicKey));
+ calls++;assert.ok(url.endsWith('/api/merchant/info'));const req=Object.fromEntries(new URLSearchParams(opts.body));assert.ok(verifyFields(req,merchant.publicKey));
  return response(signed({code:0,pid:mismatch?'different':pid,timestamp}));
  }});
  if(mismatch)await assert.rejects(()=>client.merchantCheck(),/MERCHANT_MISMATCH/);else assert.deepEqual(await client.merchantCheck(),{signed:true,merchantMatched:true});

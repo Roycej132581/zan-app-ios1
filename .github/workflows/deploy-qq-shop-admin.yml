@@ -82,6 +82,7 @@ jobs:
           const r=await fetch('https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/checkout',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}',redirect:'error',signal:AbortSignal.timeout(10000)});
           if(r.status!==503)throw Error('Checkout gate unexpected status');
           JS
+              sleep 5
               if curl -sS --max-time 20 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" -H 'Content-Type: application/json' --data '{"checked":true}' "$url/api/payment-diagnostic" -o "$tmp/diagnostic" && jq -e '.ok and .signed and .merchantMatched' "$tmp/diagnostic" >/dev/null; then
                 echo PAYMENT_RSA_READ_ONLY_VERIFIED
               else

@@ -57,15 +57,16 @@ export function createPaymentClient({pid,merchantPrivateKey,platformPublicKey,ca
  const merchant=textField(pid,128);if(!/^[A-Za-z0-9_-]+$/.test(merchant))fail('INVALID_PID');
  const callback=notifyUrl(callbackUrl);
  // Validate local key material at configuration time; never return or log keys.
- rsaKey(merchantPrivateKey,'private');rsaKey(platformPublicKey,'public');
+ try{rsaKey(merchantPrivateKey,'private')}catch{fail('MERCHANT_KEY_INVALID')}
+ try{rsaKey(platformPublicKey,'public')}catch{fail('PLATFORM_KEY_INVALID')}
  async function call(path,fields){
   if(!enabled)fail('PAYMENT_DISABLED');
   const payload={...fields,pid:merchant,timestamp:String(Math.floor(now()/1000)),sign_type:'RSA'};
-  payload.sign=signFields(payload,merchantPrivateKey);
+  try{payload.sign=signFields(payload,merchantPrivateKey)}catch{fail('PAYMENT_SIGN_FAILED')}
   // Form encoding is a provisional transport choice; verify with provider before enabling.
-  const r=await fetcher(origin+path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(payload),redirect:'error',signal:AbortSignal.timeout(10000)});
+  let r;try{r=await fetcher(origin+path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(payload).toString(),redirect:'error',signal:AbortSignal.timeout(10000)})}catch{fail('PAYMENT_NETWORK_FAILED')}
   if(!r.ok)fail('PAYMENT_HTTP_ERROR');
-  const d=await r.json();
+  let d;try{d=await r.json()}catch{fail('PAYMENT_RESPONSE_FORMAT')}
   if(!verifyFields(d,platformPublicKey)||!fresh(d,now))fail('INVALID_RESPONSE_SIGNATURE');
   if(d.code!==0&&d.code!=='0')fail('PAYMENT_REJECTED');
   return d;
