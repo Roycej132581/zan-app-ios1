@@ -24,7 +24,8 @@ jobs:
         with:
           node-version: '22'
       - run: node --check src/index.mjs
-      - name: Deploy inventory-only admin; no real payment or sales
+      - run: node test-orders.mjs
+      - name: Deploy administrator-only manual order workflow; no public sales
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -49,7 +50,7 @@ jobs:
           fi
           url=https://niuniu-qq-shop-admin.roycej132.workers.dev
           for i in 1 2 3 4 5; do
-            if curl -fsS "$url/health" -o /tmp/shop-health.json && jq -e '.ok and .mode=="inventory-only"' /tmp/shop-health.json >/dev/null; then
+            if curl -fsS "$url/health" -o /tmp/shop-health.json && jq -e '.ok and .mode=="manual-orders"' /tmp/shop-health.json >/dev/null; then
               if [ -n "$SHOP_ADMIN_TOKEN" ] && [ -n "$SHOP_CARD_KEY" ] && ! jq -e '.configured' /tmp/shop-health.json >/dev/null; then sleep 4; continue; fi
               cat /tmp/shop-health.json
               curl -fsS "$url/" -o /tmp/shop-page.html
@@ -59,7 +60,9 @@ jobs:
               if jq -e '.configured' /tmp/shop-health.json >/dev/null && [ -n "$SHOP_ADMIN_TOKEN" ]; then
                 curl -fsS -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/stock" -o /tmp/shop-stock.json
                 jq -e '.ok and (.items|length==4)' /tmp/shop-stock.json >/dev/null
-                echo "Authenticated inventory read verified."
+                curl -fsS -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/orders" -o /tmp/shop-orders.json
+                jq -e '.ok and (.orders|type=="array")' /tmp/shop-orders.json >/dev/null
+                echo "Authenticated inventory and order list verified; no real stock modified."
               fi
               echo "Admin page and unauthorized rejection verified."
               exit 0
