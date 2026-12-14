@@ -356,3 +356,13 @@ test('inventory card counts decrease at reservation and never double-deduct on p
  assert.deepEqual([read().total,read().stock,read().reserved,read().paid,read().delivered,read().anomaly],[2,1,0,0,1,0]);
  }finally{f.close()}
 });
+
+test('web retrieval identity cannot create another order after payment and cannot claim another buyer card',async()=>{
+ const f=fixture(),openid='web_'+'a'.repeat(64),other='web_'+'b'.repeat(64);
+ try{const a=await f.svc.checkout({...input,openid});assert.equal((await f.svc.checkout({...input,openid})).id,a.id);
+ await f.svc.notify(query(a));assert.throws(()=>claim(f.db,{id:a.requestId,openid:other},f.key),/ORDER_NOT_FOUND/);
+ assert.equal(claim(f.db,{id:a.requestId,openid},f.key).card,'MOCK-CARD-0');delivered(f.db,{id:a.requestId,openid},f.key);
+ assert.equal(claim(f.db,{id:a.requestId,openid},f.key).card,'MOCK-CARD-0');
+ await assert.rejects(()=>f.svc.checkout({...input,openid}),/INVITE_USED/);assert.equal(f.calls(),1);
+ }finally{f.close()}
+});
