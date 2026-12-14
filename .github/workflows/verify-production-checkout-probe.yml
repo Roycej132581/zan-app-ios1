@@ -1,0 +1,38 @@
+name: Verify isolated production checkout link without payment
+on:
+  push:
+    branches: [niuniu-qq-shop]
+    paths: ['.github/workflows/verify-production-checkout-probe.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verify one isolated unpaid order while public checkout remains paused
+        env:
+          SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const base='https://niuniu-qq-shop-admin.roycej132.workers.dev/api/';
+          async function call(path,body){
+            const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+process.env.SHOP_ADMIN_TOKEN,'Content-Type':'application/json','Cache-Control':'no-cache'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});
+            const d=await r.json();
+            if(!r.ok||!d.ok)throw Error(path+'_HTTP_'+r.status+'_'+(/^[A-Z_]{1,60}$/.test(d.error||'')?d.error:'UNKNOWN'));
+            return d;
+          }
+          const before=await call('payment-config');
+          if(!before.paused||before.accepting||!before.releaseEvidence?.settlementEvidence)throw Error('PROBE_NOT_ALLOWED');
+          const prev=(await call('payment-probe')).probe;
+          const p=prev||(await call('payment-probe-create',{checked:true,cents:500})).probe;
+          const summary=x=>({state:x.state,linkVerified:x.linkVerified,queryVerified:x.queryVerified,error:x.error||null});
+          console.log('PROBE_CREATE='+JSON.stringify(summary(p)));
+          if(p.state==='pending'||p.state==='review'){
+            const q=(await call('payment-probe-query',{id:p.id})).probe;
+            console.log('PROBE_QUERY='+JSON.stringify(summary(q)));
+          }
+          const after=await call('payment-config');
+          if(!after.paused||after.accepting)throw Error('CHECKOUT_NOT_PAUSED');
+          console.log('PUBLIC_CHECKOUT_PAUSED_NO_PAYMENT_INITIATED');
+          JS
