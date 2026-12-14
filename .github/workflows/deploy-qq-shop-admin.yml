@@ -116,6 +116,9 @@ jobs:
               else
                 echo QUERY_COMPARISON_UNAVAILABLE
               fi
+              curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/payment-probe" -o "$tmp/probes"
+              jq -e '.ok and (.probes|type=="array")' "$tmp/probes" >/dev/null
+              echo ALL_CATALOG_PROBES_READY
               echo 'V1.6 deployed with existing secrets intact; read-only smoke checks and paused checkout passed; existing enablement flags preserved.'
               exit 0
             fi

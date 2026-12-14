@@ -8,3 +8,15 @@ test('isolated probe uses production amount and name, stores one attempt, never 
  assert.equal((await probeQuery(s,client,{id:a.id})).queryVerified,true);assert.equal((await probeStatus(s)).state,'pending');
 });
 test('ambiguous creation is not retried',async()=>{const s=store();let n=0;const client={createOrder:async()=>{n++;throw Error('PAYMENT_NETWORK_TIMEOUT')}};const a=await probeCreate(s,client,{checked:true,cents:500},opts);assert.equal(a.state,'review');assert.equal(a.error,'PAYMENT_NETWORK_TIMEOUT');await probeCreate(s,client,{checked:true,cents:500},opts);assert.equal(n,1)});
+
+import {probeList,probeOwns,probeNotify} from './src/payment-probe.mjs';
+test('all catalog prices are isolated, catalog-derived, and callbacks route to the matching amount',async()=>{
+ const s=store(),catalog={variants:[{id:'qq-level-month',name:'月卡',cents:500},{id:'qq-level-quarter',name:'季卡',cents:1200},{id:'qq-level-half-year',name:'半年卡',cents:2200},{id:'qq-level-year',name:'年卡',cents:4500}]},cfg={...opts,catalog};
+ let n=0;const client={createOrder:async x=>({...x,tradeNo:'trade-'+(++n),payUrl:'https://pay.336sc.cn/cashier/trade-'+n}),lookupOrder:async x=>({...x,status:'0'}),verifyPaidNotification:async(q,x)=>({...x,provider:'mengbai-rsa-v2'})};
+ await assert.rejects(()=>probeCreate(s,client,{checked:true,sku:'qq-level-year',cents:500},cfg),/PRICE_CHANGED/);
+ const all=[];for(const p of catalog.variants){const a=await probeCreate(s,client,{checked:true,sku:p.id,cents:p.cents},cfg);assert.equal(a.cents,p.cents);assert.equal(a.sku,p.id);assert.equal(a.linkVerified,true);assert.equal((await probeQuery(s,client,{id:a.id},catalog)).queryVerified,true);all.push(a);}
+ assert.equal(n,4);assert.equal(new Set(all.map(x=>x.id)).size,4);assert.equal((await probeList(s,catalog)).length,4);
+ assert.equal((await probeCreate(s,client,{checked:true,sku:'qq-level-year',cents:4500},cfg)).id,all[3].id);assert.equal(n,4);
+ assert.equal(await probeOwns(s,{variants:[]},all[3].id),true);assert.equal((await probeNotify(s,client,new URLSearchParams({out_trade_no:all[3].id}),catalog)).state,'paid');
+ assert.equal((await probeList(s,catalog))[0].probe.state,'pending');
+});

@@ -8,7 +8,7 @@ import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './supp
 import {initMonitor,record,overview} from './monitor.mjs';
 import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,paymentService} from './payments.mjs';
 import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck,pilotReleaseEvidence,releaseBlocker} from './payment-pilot.mjs';
-import {probeStatus,probeCreate,probeQuery,probeNotify} from './payment-probe.mjs';
+import {probeStatus,probeList,probeOwns,probeCreate,probeQuery,probeNotify} from './payment-probe.mjs';
 import {callbackParams,reconcileBatch,serialQueue,reconcileOwned,markExpiredPaymentRequests} from './payment-recovery.mjs';
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
 const out=(d,status=200)=>Response.json(d,{status,headers});
@@ -39,11 +39,11 @@ export class Inventory extends DurableObject {
  }
  if(['/payment-probe','/payment-probe-create','/payment-probe-query'].includes(p)){
  try{
- if(p==='/payment-probe'&&req.method==='GET')return out({ok:true,probe:await probeStatus(this.ctx.storage)});
+ if(p==='/payment-probe'&&req.method==='GET')return out({ok:true,probe:await probeStatus(this.ctx.storage),probes:await probeList(this.ctx.storage,catalog)});
  if(req.method!=='POST'||p==='/payment-probe')return out({error:'INVALID_INPUT'},400);
  const raw=await req.text();if(raw.length>256)return out({error:'INVALID_INPUT'},400);
  const input=JSON.parse(raw),client=clientFor(this.env);
- const probe=await this.pilotQueue(()=>p==='/payment-probe-create'?probeCreate(this.ctx.storage,client,input,{paused:paymentConfiguration(this.env,this.sql).paused,pilotVerified:async()=>pilotReleaseEvidence(await pilotStatus(this.ctx.storage)).settlementEvidence}):probeQuery(this.ctx.storage,client,input));
+ const probe=await this.pilotQueue(()=>p==='/payment-probe-create'?probeCreate(this.ctx.storage,client,input,{paused:paymentConfiguration(this.env,this.sql).paused,pilotVerified:async()=>pilotReleaseEvidence(await pilotStatus(this.ctx.storage)).settlementEvidence,catalog}):probeQuery(this.ctx.storage,client,input,catalog));
  return out({ok:true,probe});
  }catch(e){return out({error:typeof e.message==='string'&&/^[A-Z_]{1,60}$/.test(e.message)?e.message:'PROBE_FAILED'},400);}
  }
@@ -88,7 +88,7 @@ export class Inventory extends DurableObject {
  try{
  const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
  const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),enabled:true,accepting:()=>paymentConfiguration(this.env,this.sql).accepting});
- if(p==='/payment-notify'){const query=new URL(req.url).search;if(query.length>8192)return out({error:'TOO_LARGE'},413);const probe=await probeStatus(this.ctx.storage);if(probe&&new URLSearchParams(query).get('out_trade_no')===probe.id){await this.pilotQueue(()=>probeNotify(this.ctx.storage,clientFor(this.env),query));}else await service.notify(query);return new Response('success',{headers:{...headers,'Content-Type':'text/plain'}});}
+ if(p==='/payment-notify'){const query=new URL(req.url).search;if(query.length>8192)return out({error:'TOO_LARGE'},413);if(await probeOwns(this.ctx.storage,catalog,new URLSearchParams(query).get('out_trade_no'))){await this.pilotQueue(()=>probeNotify(this.ctx.storage,clientFor(this.env),query,catalog));}else await service.notify(query);return new Response('success',{headers:{...headers,'Content-Type':'text/plain'}});}
  const raw=await req.text();if(raw.length>4096)return out({error:'TOO_LARGE'},413);
  const data=JSON.parse(raw);return out({ok:true,...(p==='/payment-finalize-unpaid'?await service.finalizeUnpaid(data):p==='/payment-cancel-request'?await service.requestCancellation(data):p==='/payment-reconcile'?await service.reconcile(data.id):await service.checkout(data))});
  }catch(e){return out({error:['PRICE_CHANGED','NO_STOCK','EXISTING_REQUEST','INVALID_BUYER','REQUEST_LIMIT','PAYMENT_PAUSED','ORDER_NOT_FOUND','ORDER_MISMATCH','INVALID_INPUT','INVALID_STATUS','CLOSURE_MISMATCH'].includes(e.message)?e.message:'PAYMENT_FAILED'},400);}
