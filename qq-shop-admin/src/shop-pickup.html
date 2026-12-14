@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>订单提卡 · 牛牛购物</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:light}body{margin:0;background:#eef4f5;color:#102729;font:16px/1.6 system-ui,sans-serif}main{max-width:480px;margin:clamp(24px,9vh,96px) auto;padding:0 18px}.brand{display:inline-block;background:#dcece7;color:#184b3c;border-radius:20px;padding:3px 13px;font-weight:700;font-size:.9rem}.panel{background:#fff;border:1px solid #dae5e4;border-radius:24px;padding:clamp(20px,6vw,32px);margin-top:14px;box-shadow:0 16px 48px #13453710}h1{font-size:2rem;margin:0}p{margin:.5rem 0 1rem;color:#41615d}label{display:block;font-weight:700;margin:12px 0 5px}input,textarea,button{font:inherit;width:100%;border-radius:12px;padding:11px 13px}input,textarea{border:1px solid #789892;background:#f8fbfa;color:#102729}button{cursor:pointer;border:0;background:#155a46;color:#fff;font-weight:750;margin-top:12px;min-height:46px}button:disabled{opacity:.65;cursor:wait}button.secondary{background:#e2f1eb;color:#164939}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #3c9680;outline-offset:3px}small{display:block;color:#41615d;margin-top:12px}#result{margin:0}#result:not(:empty){margin-top:12px}textarea{min-height:84px;resize:vertical;overflow-wrap:anywhere}[hidden]{display:none!important}
+</style></head>
+<body><main><span class="brand">牛牛购物</span>
+<section class="panel"><h1>订单提卡</h1><p>输入你收到的专属提卡码。这里只提卡，不会再次扣款。</p>
+<form id="form" autocomplete="off"><label for="code">专属提卡码</label><input id="code" maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="粘贴提卡码">
+<button id="submit" type="submit">提取卡密</button></form>
+<p id="result" role="status" aria-live="polite"></p>
+<section id="cardPanel" hidden><label for="card">卡密</label><textarea id="card" readonly spellcheck="false"></textarea><button id="copy" class="secondary" type="button">复制卡密</button><button id="clear" class="secondary" type="button">清空并退出本次查看</button></section>
+<small>不要在 QQ 群分享提卡链接或卡密。提卡码失效时，联系商家重新获取。</small></section></main>
+<script>
+'use strict';
+const by=id=>document.getElementById(id), code=by('code'), card=by('card'), panel=by('cardPanel'), result=by('result'), submit=by('submit');
+const valid=/^[a-f0-9-]{36}\.\d{10}\.[A-Za-z0-9_-]{43}$/;
+let generation=0;
+function clear(){generation++;code.value='';card.value='';panel.hidden=true;result.textContent='';submit.disabled=false;}
+const fragment=location.hash.slice(1);
+if(fragment){history.replaceState(null,'',location.pathname);if(valid.test(fragment))code.value=fragment;}
+by('form').addEventListener('submit',async e=>{
+ e.preventDefault();if(submit.disabled)return;
+ const value=code.value.trim();card.value='';panel.hidden=true;
+ if(!valid.test(value)){result.textContent='请输入完整的专属提卡码，不是支付宝订单号。';return;}
+ const current=++generation;submit.disabled=true;result.textContent='正在核对订单…';
+ try {
+  const r=await fetch('/shop/api/pickup',{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:value}),signal:AbortSignal.timeout(15000)});
+  const d=await r.json();if(current!==generation)return;
+  if(!r.ok||typeof d.card!=='string'||!d.card){result.textContent=r.status===404?'提卡码无效、已过期或订单不可领取。请联系商家。':'暂时无法提卡，请稍后再试。';return;}
+  card.value=d.card;code.value='';panel.hidden=false;result.textContent='卡密已取出，请复制保存。';
+ }catch{if(current===generation)result.textContent='暂时无法连接，请稍后再试。';}
+ finally{if(current===generation)submit.disabled=false;}
+});
+by('copy').onclick=async()=>{if(!card.value)return;const current=generation;try{await navigator.clipboard.writeText(card.value);if(current===generation)result.textContent='已复制卡密。';}catch{if(current!==generation)return;card.focus();card.select();result.textContent='请长按选中的卡密，手动复制。';}};
+by('clear').onclick=()=>{clear();code.focus();};window.addEventListener('pagehide',clear);
+</script>
+</body></html>

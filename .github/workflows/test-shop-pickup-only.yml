@@ -1,0 +1,21 @@
+name: Verify standalone card pickup
+on:
+  push:
+    branches: [niuniu-qq-shop-pickup-only]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test qq-shop-admin/test-*.mjs qq-shop/bot-*.test.mjs
+      - name: Bundle Worker locally without deploying or writing secrets
+        working-directory: qq-shop-admin
+        run: npx --yes wrangler@4 deploy --dry-run --outdir "$RUNNER_TEMP/pickup-bundle" --config wrangler.jsonc
