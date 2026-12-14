@@ -2,13 +2,14 @@
 import {createHmac} from 'node:crypto';
 import {createPaymentClient,parseNotification} from './payment-mengbai-v2.mjs';
 import {submit,review} from './requests.mjs';
-import {confirmOrder} from './orders.mjs';
+import {confirmOrder,cancelOrder} from './orders.mjs';
 import {PAYMENT_WINDOW_MS} from './payment-recovery.mjs';
 const one=(db,q,...v)=>db.exec(q,...v).toArray()[0];
 const fail=code=>{throw Error(code)};
 export function initPayment(db){
  db.exec("CREATE TABLE IF NOT EXISTS gateway_payments(order_id TEXT PRIMARY KEY,request_id TEXT NOT NULL UNIQUE,trade_no TEXT UNIQUE,cents INTEGER NOT NULL,state TEXT NOT NULL,pay_url TEXT,created INTEGER NOT NULL,paid_at INTEGER)");
  db.exec('CREATE TABLE IF NOT EXISTS payment_cancel_requests(order_id TEXT PRIMARY KEY,requested INTEGER NOT NULL)');
+ db.exec('CREATE TABLE IF NOT EXISTS payment_manual_closures(order_id TEXT PRIMARY KEY,reason TEXT NOT NULL,closed INTEGER NOT NULL)');
  db.exec('CREATE TABLE IF NOT EXISTS payment_failures(order_id TEXT NOT NULL,stage TEXT NOT NULL,code TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(order_id,stage))');
  db.exec('CREATE TABLE IF NOT EXISTS payment_reconcile_checks(order_id TEXT PRIMARY KEY,checked INTEGER NOT NULL)');
  db.exec("CREATE TABLE IF NOT EXISTS payment_controls(id INTEGER PRIMARY KEY CHECK(id=1),paused INTEGER NOT NULL)");
@@ -34,7 +35,7 @@ function recordFailure(db,id,stage,e,now){
  db.exec('INSERT INTO payment_failures(order_id,stage,code,updated) VALUES(?,?,?,?) ON CONFLICT(order_id,stage) DO UPDATE SET code=excluded.code,updated=excluded.updated',id,stage,safePaymentError(e),now());
 }
 export function listGatewayPayments(db){
- return db.exec("SELECT g.order_id,g.request_id,g.trade_no,g.cents,g.state,g.created,g.paid_at,o.sku,o.status AS order_status,c.requested AS cancel_requested,cf.code AS create_error,qf.code AS query_error FROM gateway_payments g JOIN shop_orders o ON o.id=g.order_id LEFT JOIN payment_cancel_requests c ON c.order_id=g.order_id LEFT JOIN payment_failures cf ON cf.order_id=g.order_id AND cf.stage='create' LEFT JOIN payment_failures qf ON qf.order_id=g.order_id AND qf.stage='query' ORDER BY g.created DESC LIMIT 100").toArray();
+ return db.exec("SELECT g.order_id,g.request_id,g.trade_no,g.cents,g.state,g.created,g.paid_at,o.sku,o.status AS order_status,c.requested AS cancel_requested,cf.code AS create_error,qf.code AS query_error,m.reason AS closure_reason FROM gateway_payments g JOIN shop_orders o ON o.id=g.order_id LEFT JOIN payment_cancel_requests c ON c.order_id=g.order_id LEFT JOIN payment_failures cf ON cf.order_id=g.order_id AND cf.stage='create' LEFT JOIN payment_failures qf ON qf.order_id=g.order_id AND qf.stage='query' LEFT JOIN payment_manual_closures m ON m.order_id=g.order_id ORDER BY g.created DESC LIMIT 100").toArray();
 }
 export function gatewayOrder(db,id){return one(db,'SELECT * FROM gateway_payments WHERE order_id=?',id)}
 const active=(db,buyer)=>one(db,"SELECT r.id,r.sku,r.method,r.order_id,o.status FROM qq_requests r LEFT JOIN shop_orders o ON o.id=r.order_id WHERE r.buyer_key=? AND (r.state='requested' OR (r.state='accepted' AND o.status='pending')) ORDER BY r.created DESC LIMIT 1",buyer);
@@ -146,5 +147,29 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
   const p=gatewayOrder(db,data.id);
   return {id:data.id,state:p.state,cancelRequested:true,closed:false,inventoryReleased:false};
  }
- return {checkout,notify,reconcile,requestCancellation};
+ async function finalizeUnpaid(data){
+  gate();
+  if(data?.checked!==true||!['provider_closed','provider_not_created'].includes(data.reason)||typeof data.id!=='string'||!/^[a-f0-9-]{36}$/.test(data.id))fail('INVALID_INPUT');
+  const before=gatewayOrder(db,data.id);
+  if(!before)fail('ORDER_NOT_FOUND');
+  if(before.state==='cancelled')return {id:data.id,state:'cancelled',inventoryReleased:true};
+  if(!['review','pending'].includes(before.state)||now()-before.created<PAYMENT_WINDOW_MS)fail('INVALID_STATUS');
+  if(data.reason==='provider_not_created'&&(before.trade_no||before.pay_url))fail('CLOSURE_MISMATCH');
+  // The administrator explicitly attests that the merchant dashboard confirms closure or absence.
+  // A failed query alone is not evidence of closure. A verified paid result overrides that attestation.
+  try{const r=await reconcile(data.id);if(r.state==='paid')return {id:data.id,state:'paid',inventoryReleased:false};}catch(e){
+   if(['ORDER_MISMATCH','INVALID_STATUS'].includes(e.message))throw e;
+  }
+  return transaction(()=>{
+   const p=gatewayOrder(db,data.id),o=one(db,'SELECT status FROM shop_orders WHERE id=?',data.id);
+   if(p?.state==='paid'||['paid','delivered'].includes(o?.status))return {id:data.id,state:'paid',inventoryReleased:false};
+   if(!p||!['review','pending'].includes(p.state)||o?.status!=='pending')fail('INVALID_STATUS');
+   if(data.reason==='provider_not_created'&&(p.trade_no||p.pay_url))fail('CLOSURE_MISMATCH');
+   cancelOrder(db,{id:data.id,checked:true});
+   db.exec("UPDATE gateway_payments SET state='cancelled',pay_url=NULL WHERE order_id=?",data.id);
+   db.exec('INSERT INTO payment_manual_closures(order_id,reason,closed) VALUES(?,?,?)',data.id,data.reason,now());
+   return {id:data.id,state:'cancelled',inventoryReleased:true};
+  });
+ }
+ return {checkout,notify,reconcile,requestCancellation,finalizeUnpaid};
 }

@@ -202,3 +202,23 @@ test('gateway diagnostics retain only safe error classifications and never creat
  assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
  }finally{f.close()}
 });
+
+test('administrator-confirmed nonexistent order can be closed and stock reused, with payment query overriding cancellation',async()=>{
+ let t=Date.now();const f=fixture({createFailure:true,lookupFailure:true,now:()=>t});try{
+ const a=await f.svc.checkout(input);
+ await assert.rejects(()=>f.svc.finalizeUnpaid({id:a.id,checked:true,reason:'provider_not_created'}),/INVALID_STATUS/);
+ t+=PAYMENT_WINDOW_MS;
+ await assert.rejects(()=>f.svc.finalizeUnpaid({id:a.id,checked:false,reason:'provider_not_created'}),/INVALID_INPUT/);
+ assert.equal((await f.svc.finalizeUnpaid({id:a.id,checked:true,reason:'provider_not_created'})).state,'cancelled');
+ assert.equal(status(f.db,input.openid,f.key)[0].order_status,'cancelled');
+ assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,0);
+ assert.equal((await f.svc.finalizeUnpaid({id:a.id,checked:true,reason:'provider_not_created'})).state,'cancelled');
+ const b=await f.svc.checkout(input);assert.notEqual(b.id,a.id);
+ }finally{f.close()}
+ const p=fixture({now:()=>t});try{
+ const a=await p.svc.checkout(input);t+=PAYMENT_WINDOW_MS;
+ await assert.rejects(()=>p.svc.finalizeUnpaid({id:a.id,checked:true,reason:'provider_not_created'}),/CLOSURE_MISMATCH/);
+ assert.equal((await p.svc.finalizeUnpaid({id:a.id,checked:true,reason:'provider_closed'})).state,'paid');
+ assert.equal(p.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
+ }finally{p.close()}
+});

@@ -9,7 +9,7 @@ const fetcher=async(url,opt)=>{
 };
 const opts={availabilityToken:'test',requestToken:'test',fetcher};
 const reply=(msg,id='buyer-A')=>customerReply(msg,id,opts);
-assert.match(await reply('商品'),/5\. 新增商品：¥8.00/);
+assert.match(await reply('购买'),/5\. 新增商品：¥8.00/);
 assert.match(await reply('2'),/缺货/);
 assert.match(await reply('9'),/未找到/);
 assert.match(await reply('1'),/已选择：月卡/);
@@ -41,3 +41,5 @@ items=[items[4],...items.slice(0,4)];
 assert.match(await reply('支付宝','buyer-C'),/待管理员审核/);
 assert.equal(orders[3].sku,'qq-level-month');
 console.log('Dynamic numbering, buyer isolation, changed prices, stable selection and payment guard passed');
+
+assert.match(await reply('购买'),/回复“购买”刷新列表/);assert.match(await reply('菜单'),/商品菜单/);

@@ -32,18 +32,18 @@ export async function customerReply(message,openid,{availabilityToken,requestTok
    const d=await r.json();
    if(!r.ok||!d.ok)return d.error==='ORDER_NOT_FOUND'?'没有找到您本人可取消的订单。':d.error==='INVALID_STATUS'?'已付款或已结束的订单不能直接取消，请联系客服。':'取消暂未成功，请稍后查询。';
    menus.delete(openid);
-   return d.state==='cancelled'?'已取消您的购买申请。回复“商品”可重新选购。':'已申请取消支付，订单状态：取消处理中。请不要再使用原付款链接。待支付平台确认后由系统或客服完成关单。回复“我的订单”查询。';
+   return d.state==='cancelled'?'已取消您的购买申请。回复“购买”可重新选购。':'已申请取消支付，订单状态：取消处理中。请不要再使用原付款链接。待支付平台确认后由系统或客服完成关单。回复“我的订单”查询。';
   }catch{return '取消结果暂未确认，请回复“我的订单”查询。';}
  }
  const support=await supportReply(t,openid,{supportToken,fetcher});if(support!==null)return support;
  const claim=await deliveryReply(t,openid,{deliveryToken,fetcher,enabled:deliveryEnabled});if(claim!==null)return claim;
  const inv={token:availabilityToken,fetcher,onItems:items=>remember(openid,items)};
- const refresh=async()=>{try{const items=await readAvailability(inv);remember(openid,items);return renderInventory(items,{paymentEnabled});}catch{return '商品列表暂时无法查询，请稍后回复“商品”。请勿提前付款。';}};
+ const refresh=async()=>{try{const items=await readAvailability(inv);remember(openid,items);return renderInventory(items,{paymentEnabled});}catch{return '商品列表暂时无法查询，请稍后回复“购买”。请勿提前付款。';}};
  if(unavailablePayment.test(t))return '该支付方式暂未开放，请回复“支付宝”。';
  const direct=/^购买\s*(.+?)\s*(支付宝)$/i.exec(t);
  const isStatus=/^(我的订单|订单|订单查询|我的申请)$/.test(t);
  const isMenu=/^(商品|套餐|价格|库存|菜单|购买)$/.test(t);
- if(isMenu){if(availabilityToken)return refresh();return '请选择套餐及付款方式。\n例如：购买 月卡 支付宝\n'+paymentHint+'\n发送“商品”查看套餐。';}
+ if(isMenu){if(availabilityToken)return refresh();return '请选择套餐及付款方式。\n例如：购买 月卡 支付宝\n'+paymentHint+'\n发送“购买”查看套餐。';}
  let sku,method,m=menuFor(openid),selected;
  if(direct){
   const value=direct[1].trim();
@@ -51,12 +51,12 @@ export async function customerReply(message,openid,{availabilityToken,requestTok
   selected=pick(m,value);
   if(!selected&&availabilityToken){
    if(/^\d+$/.test(value))return '商品编号无效或菜单已过期，请重新选择。\n'+await refresh();
-   try{const items=await readAvailability(inv);remember(openid,items);m=menuFor(openid);selected=pick(m,value);}catch{return '暂时无法核实商品，请回复“商品”重试。';}
+   try{const items=await readAvailability(inv);remember(openid,items);m=menuFor(openid);selected=pick(m,value);}catch{return '暂时无法核实商品，请回复“购买”重试。';}
   }
   sku=selected?.id||(!availabilityToken?skus[value]:undefined);
-  if(!sku)return '未找到对应商品，请回复“商品”重新选择。';
+  if(!sku)return '未找到对应商品，请回复“购买”重新选择。';
  }else if(Object.hasOwn(methods,t)){
-  if(!m?.selected)return '请先回复“商品”查看列表，再选择商品编号。';
+  if(!m?.selected)return '请先回复“购买”查看列表，再选择商品编号。';
   selected=m.selected;sku=selected.id;method=t;
  }else if(!isStatus){
   const value=t.replace(/^购买\s*/,'').trim();
@@ -65,7 +65,7 @@ export async function customerReply(message,openid,{availabilityToken,requestTok
    if(!m){return '请先查看最新商品菜单，再回复编号。\n'+await refresh();}
    selected=pick(m,value);
    m.selected=null;
-   if(!selected)return '未找到该商品编号，请回复“商品”刷新。';
+   if(!selected)return '未找到该商品编号，请回复“购买”刷新。';
    if(!selected.available)return '该商品暂时缺货，请选择其他商品。';
    m.selected=selected;return selection(selected,paymentEnabled);
   }
