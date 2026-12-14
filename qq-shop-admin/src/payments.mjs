@@ -7,6 +7,7 @@ const one=(db,q,...v)=>db.exec(q,...v).toArray()[0];
 const fail=code=>{throw Error(code)};
 export function initPayment(db){
  db.exec("CREATE TABLE IF NOT EXISTS gateway_payments(order_id TEXT PRIMARY KEY,request_id TEXT NOT NULL UNIQUE,trade_no TEXT UNIQUE,cents INTEGER NOT NULL,state TEXT NOT NULL,pay_url TEXT,created INTEGER NOT NULL,paid_at INTEGER)");
+ db.exec('CREATE TABLE IF NOT EXISTS payment_reconcile_checks(order_id TEXT PRIMARY KEY,checked INTEGER NOT NULL)');
  db.exec("CREATE TABLE IF NOT EXISTS payment_controls(id INTEGER PRIMARY KEY CHECK(id=1),paused INTEGER NOT NULL)");
  db.exec("INSERT OR IGNORE INTO payment_controls(id,paused) VALUES(1,1)");
 }

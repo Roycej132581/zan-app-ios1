@@ -1,0 +1,22 @@
+// Accept only bounded GET or form POST callbacks. Do not merge ambiguous sources.
+export async function callbackParams(req){
+ const url=new URL(req.url);
+ if(req.method==='GET'){if(url.search.length>8192)throw Error('TOO_LARGE');return url.search.slice(1)}
+ if(req.method!=='POST'||url.search)throw Error('INVALID_NOTIFICATION');
+ if((req.headers.get('Content-Type')||'').split(';')[0].trim().toLowerCase()!=='application/x-www-form-urlencoded')throw Error('INVALID_CONTENT_TYPE');
+ const reader=req.body?.getReader();if(!reader)throw Error('INVALID_NOTIFICATION');
+ let n=0;const parts=[];
+ while(true){const r=await reader.read();if(r.done)break;n+=r.value.length;if(n>8192){await reader.cancel();throw Error('TOO_LARGE')}parts.push(r.value)}
+ return Buffer.concat(parts).toString('utf8');
+}
+export async function reconcileBatch(db,service,now=Date.now){
+ const t=now();
+ // Oldest checked first, including ambiguous creates. No cancellation or order creation.
+ const rows=db.exec("SELECT g.order_id FROM gateway_payments g LEFT JOIN payment_reconcile_checks c ON c.order_id=g.order_id WHERE g.state IN ('creating','review','pending') AND g.created<=? AND COALESCE(c.checked,0)<=? ORDER BY COALESCE(c.checked,0),g.created LIMIT 3",t-30000,t-60000).toArray();
+ let paid=0,failed=0;
+ for(const row of rows){
+  db.exec('INSERT INTO payment_reconcile_checks(order_id,checked) VALUES(?,?) ON CONFLICT(order_id) DO UPDATE SET checked=excluded.checked',row.order_id,t);
+  try{const result=await service.reconcile(row.order_id);if(result.state==='paid')paid++}catch{failed++}
+ }
+ return {checked:rows.length,paid,failed};
+}

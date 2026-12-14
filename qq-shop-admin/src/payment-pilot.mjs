@@ -4,7 +4,7 @@ import {parseNotification} from './payment-mengbai-v2.mjs';
 const fail=code=>{throw Error(code)};
 const slot='payment-pilot-v1';
 const cents=1;
-function view(x){return x?{id:x.id,cents,state:x.state,tradeNo:x.tradeNo||null,callbackVerified:!!x.callbackVerified,queryVerified:!!x.queryVerified,created:x.created,...(x.state==='pending'&&x.payUrl?{payUrl:x.payUrl}:{}),...(x.error?{error:x.error}:{})}:null}
+function view(x){return x?{id:x.id,cents,state:x.state,tradeNo:x.tradeNo||null,callbackVerified:!!x.callbackVerified,queryVerified:!!x.queryVerified,callbackLast:x.callbackLast||null,created:x.created,...(x.state==='pending'&&x.payUrl?{payUrl:x.payUrl}:{}),...(x.error?{error:x.error}:{})}:null}
 export async function pilotStatus(storage){return view(await storage.get(slot))}
 const safeError=e=>typeof e?.message==='string'&&/^[A-Z_]{1,50}$/.test(e.message)?e.message:'PILOT_FAILED';
 function checkResult(x,order){
@@ -35,11 +35,14 @@ export async function pilotQuery(storage,client,input){
  if(String(x.status)==='1')order.state='paid';
  delete order.error;await storage.put(slot,order);return view(order);
 }
-export async function pilotNotify(storage,client,query){
+export async function pilotNotify(storage,client,query,method='GET'){
  const d=parseNotification(query),order=await storage.get(slot);
  if(!order||order.id!==d.out_trade_no||!order.tradeNo||!['pending','paid','review'].includes(order.state))fail('ORDER_NOT_FOUND');
+ const meta={method:method==='POST'?'POST':'GET',at:Date.now()};
+ try{
  const proof=await client.verifyPaidNotification(query,{id:order.id,tradeNo:order.tradeNo,cents});
  checkResult(proof,order);if(proof.provider!=='mengbai-rsa-v2')fail('INVALID_PROOF');
- Object.assign(order,{state:'paid',callbackVerified:true,queryVerified:true});delete order.error;
+ Object.assign(order,{state:'paid',callbackVerified:true,queryVerified:true,callbackLast:{...meta,result:'VERIFIED'}});delete order.error;
+ }catch(e){order.callbackLast={...meta,result:safeError(e)};await storage.put(slot,order);throw e}
  await storage.put(slot,order);return view(order);
 }

@@ -6,6 +6,7 @@
     "nodejs_compat"
   ],
   "workers_dev": true,
+  "triggers": {"crons":["* * * * *"]},
   "rules": [
     {
       "type": "Text",

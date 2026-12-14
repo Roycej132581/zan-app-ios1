@@ -11,7 +11,7 @@ async function refreshPilot(allowed=pilotAllowed){
  const {pilot}=await request('payment-pilot'),root=$('pilotInfo');root.replaceChildren();
  $('pilotCreate').disabled=!allowed||!!pilot;$('pilotRefresh').disabled=false;
  if(!pilot){root.textContent='尚未创建测试订单';return}
- const line=document.createElement('p');line.textContent='订单 '+pilot.id+' · '+({creating:'创建中',review:'待核对',pending:'待付款',paid:'已确认到账'}[pilot.state]||pilot.state)+' · 回调验签：'+(pilot.callbackVerified?'通过':'未确认')+' · 查单验签：'+(pilot.queryVerified?'通过':'未确认')+(pilot.error?' · '+pilot.error:'');root.append(line);
+ const line=document.createElement('p');line.textContent='订单 '+pilot.id+' · '+({creating:'创建中',review:'待核对',pending:'待付款',paid:'已确认到账'}[pilot.state]||pilot.state)+' · 回调验签：'+(pilot.callbackVerified?'通过':'未确认')+' · 查单验签：'+(pilot.queryVerified?'通过':'未确认')+(pilot.error?' · '+pilot.error:'')+(pilot.callbackLast?' · 最近回调 '+pilot.callbackLast.method+' '+pilot.callbackLast.result:' · 暂无回调诊断记录');root.append(line);
  if(pilot.state==='pending'&&pilot.payUrl){const u=new URL(pilot.payUrl);if(u.origin==='https://pay.336sc.cn'&&!u.username&&!u.password&&!u.search&&!u.hash&&u.pathname==='/cashier/'+pilot.tradeNo){const a=document.createElement('a');a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';a.textContent='打开支付宝测试收银台（实际支付 ¥0.01）';root.append(a)}}
  const b=document.createElement('button');b.textContent='向支付平台查询本笔测试订单';b.onclick=async()=>{b.disabled=true;try{await request('payment-pilot-query',{id:pilot.id});await refreshPilot()}catch(e){payMsg(e.message)}finally{b.disabled=false}};root.append(b);
 }

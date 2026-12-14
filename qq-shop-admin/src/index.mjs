@@ -8,6 +8,7 @@ import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './supp
 import {initMonitor,record,overview} from './monitor.mjs';
 import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,paymentService} from './payments.mjs';
 import {pilotStatus,pilotCreate,pilotQuery,pilotNotify} from './payment-pilot.mjs';
+import {callbackParams,reconcileBatch} from './payment-recovery.mjs';
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
 const out=(d,status=200)=>Response.json(d,{status,headers});
 function validAuth(req,env){const a=Buffer.from(req.headers.get('Authorization')||''),b=Buffer.from('Bearer '+(env.SHOP_ADMIN_TOKEN||''));return a.length===b.length&&timingSafeEqual(a,b)}
@@ -25,7 +26,7 @@ export class Inventory extends DurableObject {
  const client=clientFor(this.env,{diagnostic:true,pilot:true});
  if(p==='/payment-pilot-notify'&&req.method==='GET'){
   const query=new URL(req.url).search;if(query.length>8192)return out({error:'TOO_LARGE'},413);
-  await this.ctx.blockConcurrencyWhile(()=>pilotNotify(this.ctx.storage,client,query));
+  await this.ctx.blockConcurrencyWhile(()=>pilotNotify(this.ctx.storage,client,query,req.headers.get('X-Callback-Method')||'GET'));
   return new Response('success',{headers:{...headers,'Content-Type':'text/plain'}});
  }
  if(req.method!=='POST'||p==='/payment-pilot')return out({error:'INVALID_INPUT'},400);
@@ -34,6 +35,12 @@ export class Inventory extends DurableObject {
  const pilot=await this.ctx.blockConcurrencyWhile(()=>p==='/payment-pilot-create'?pilotCreate(this.ctx.storage,client,d):p==='/payment-pilot-query'?pilotQuery(this.ctx.storage,client,d):Promise.reject(Error('INVALID_INPUT')));
  return out({ok:true,pilot});
  }catch(e){return out({error:typeof e.message==='string'&&/^[A-Z_]{1,50}$/.test(e.message)?e.message:'PILOT_FAILED'},400);}
+ }
+ if(p==='/payment-reconcile-batch'&&req.method==='POST'){
+ if(!settlementEnabled(this.env))return out({ok:true,checked:0,disabled:true});
+ const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
+ const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),enabled:true});
+ return out({ok:true,...await reconcileBatch(this.sql,service)});
  }
  if(p==='/payment-diagnostic'&&req.method==='POST'){
  try{
@@ -86,15 +93,20 @@ export class Inventory extends DurableObject {
  }catch{return out({error:'IMPORT_FAILED'},400);}
  }
 }
-export default {async fetch(req,env){const p=new URL(req.url).pathname;if(p==='/'&&req.method==='GET')return new Response(html,{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});if(p==='/health'&&req.method==='GET')return out({ok:true,configured:typeof env.SHOP_ADMIN_TOKEN==='string'&&env.SHOP_ADMIN_TOKEN.length>=32&&/^[a-f0-9]{64}$/.test(env.SHOP_CARD_KEY||''),mode:'manual-orders',appid:'1906469503'});
- if(p==='/pay/mengbai/pilot-notify'&&req.method==='GET'){
- const search=new URL(req.url).search;if(search.length>8192)return out({error:'TOO_LARGE'},413);
- const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch('https://internal/payment-pilot-notify'+search);
- }
- if(p==='/pay/mengbai/notify'&&req.method==='GET'){
- if(!settlementEnabled(env))return out({error:'PAYMENT_DISABLED'},503);
- const search=new URL(req.url).search;if(search.length>8192)return out({error:'TOO_LARGE'},413);
- const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch('https://internal/payment-notify'+search);
+export default {async scheduled(event,env,ctx){
+ if(!settlementEnabled(env))return;
+ const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));
+ ctx.waitUntil(stub.fetch('https://internal/payment-reconcile-batch',{method:'POST'}).then(r=>{if(!r.ok)throw Error('RECONCILE_BATCH_FAILED')}));
+ },async fetch(req,env){const p=new URL(req.url).pathname;if(p==='/'&&req.method==='GET')return new Response(html,{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});if(p==='/health'&&req.method==='GET')return out({ok:true,configured:typeof env.SHOP_ADMIN_TOKEN==='string'&&env.SHOP_ADMIN_TOKEN.length>=32&&/^[a-f0-9]{64}$/.test(env.SHOP_CARD_KEY||''),mode:'manual-orders',appid:'1906469503'});
+ if(['/pay/mengbai/pilot-notify','/pay/mengbai/notify'].includes(p)&&['GET','POST'].includes(req.method)){
+ try{
+ const raw=await callbackParams(req);
+ const params=new URLSearchParams(raw),ids=params.getAll('out_trade_no');
+ const pilot=p.endsWith('/pilot-notify')||(ids.length===1&&/^pilot-[a-f0-9-]{36}$/.test(ids[0]));
+ if(!pilot&&!settlementEnabled(env))return out({error:'PAYMENT_DISABLED'},503);
+ const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));
+ return stub.fetch(new Request('https://internal/'+(pilot?'payment-pilot-notify':'payment-notify')+'?'+params.toString(),{headers:{'X-Callback-Method':req.method}}));
+ }catch{return out({error:'INVALID_NOTIFICATION'},400)}
  }
  if(p==='/bot/checkout'&&req.method==='POST'){
  if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32)return out({error:'NOT_CONFIGURED'},503);
