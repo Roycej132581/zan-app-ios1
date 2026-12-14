@@ -1,0 +1,9 @@
+{
+  "name": "niuniu-qq-query",
+  "compatibility_date": "2026-12-07",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./public",
+    "html_handling": "auto-trailing-slash"
+  }
+}

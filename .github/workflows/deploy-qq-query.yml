@@ -1,0 +1,67 @@
+name: Deploy independent QQ query website to Cloudflare
+on:
+  push:
+    branches: [niuniu-query-cloudflare]
+    paths:
+      - 'query-cloudflare/**'
+      - '.github/workflows/deploy-qq-query.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: niuniu-qq-query-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate adapter and site
+        working-directory: query-cloudflare
+        run: |
+          node --check public/app.js
+          node test.mjs
+          test -s public/index.html
+      - name: Verify credentials and deploy only query site
+        working-directory: query-cloudflare
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os,re,urllib.request,json
+          token=os.environ.get('CLOUDFLARE_API_TOKEN','').strip().strip('"').strip("'").strip()
+          token=re.sub(r'^Bearer\s+', '', token, flags=re.I)
+          token=re.sub(r'\s+', '', token)
+          account=os.environ.get('CLOUDFLARE_ACCOUNT_ID','').strip().strip('"').strip("'").strip()
+          assert re.fullmatch(r'[A-Za-z0-9_-]{20,256}',token), 'Token format invalid'
+          assert re.fullmatch(r'[0-9a-fA-F]{32}',account), 'Account ID invalid'
+          print('::add-mask::'+token,flush=True)
+          req=urllib.request.Request('https://api.cloudflare.com/client/v4/user/tokens/verify',headers={'Authorization':'Bearer '+token})
+          with urllib.request.urlopen(req,timeout=20) as res:
+              assert json.load(res)['result']['status']=='active'
+          with open('.deploy-env','w') as f:
+              f.write('export CLOUDFLARE_API_TOKEN='+token+'\nexport CLOUDFLARE_ACCOUNT_ID='+account+'\n')
+          PY
+          chmod 600 .deploy-env
+          trap 'rm -f .deploy-env' EXIT
+          source .deploy-env
+          npx --yes wrangler@4 deploy --config wrangler.jsonc | tee /tmp/query-deploy.log
+          URL=$(grep -Eo 'https://niuniu-qq-query\.[a-zA-Z0-9.-]+\.workers\.dev' /tmp/query-deploy.log | head -1)
+          test -n "$URL"
+          for n in 1 2 3 4 5; do
+            if curl -fsS "$URL/" -o /tmp/query.html && grep -q '牛哞哞查询站' /tmp/query.html && curl -fsS "$URL/app.js" -o /tmp/query.js && cmp public/app.js /tmp/query.js; then
+              echo "Verified public site: $URL" >> "$GITHUB_STEP_SUMMARY"
+              echo "Verified public site: $URL"
+              exit 0
+            fi
+            sleep 3
+          done
+          exit 1
