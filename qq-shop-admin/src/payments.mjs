@@ -73,7 +73,8 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
     const current=gatewayOrder(db,p.order_id);
     if(current.state!=='creating')fail('INVALID_STATUS');
     db.exec("UPDATE gateway_payments SET trade_no=?,pay_url=?,state='pending' WHERE order_id=?",x.tradeNo,u.href,p.order_id);
-    return checkoutView(gatewayOrder(db,p.order_id));
+    const latest=gatewayOrder(db,p.order_id);
+    return one(db,'SELECT order_id FROM payment_cancel_requests WHERE order_id=?',p.order_id)?{...checkoutView({...latest,pay_url:null}),state:'review'}:checkoutView(latest);
    });
   }catch{
    transaction(()=>db.exec("UPDATE gateway_payments SET state='review' WHERE order_id=? AND state='creating'",p.order_id));

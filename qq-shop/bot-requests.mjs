@@ -6,7 +6,7 @@ const methods={'支付宝':'alipay'};
 const unavailablePayment=/^(?:微信|QQ钱包|QQ支付|购买\s*.+?\s*(?:微信|QQ钱包|QQ支付))$/i;
 const names={'qq-level-month':'月卡','qq-level-quarter':'季卡','qq-level-half-year':'半年卡','qq-level-year':'年卡'};
 const states={requested:'待管理员审核',accepted:'已受理',rejected:'已拒绝',expired:'已过期',pending:'待付款（请勿提前付款）',paid:'已核实到账',delivered:'已发货',cancelled:'已取消'};
-const format=(x,items=[])=>[(items.find(v=>v.id===x.sku)?.name||names[x.sku]||x.sku)+' ¥'+(x.cents/100).toFixed(2),states[x.order_status||x.state]||'处理中','申请编号：'+x.id].join('｜');
+const format=(x,items=[])=>[(items.find(v=>v.id===x.sku)?.name||names[x.sku]||x.sku)+' ¥'+(x.cents/100).toFixed(2),(x.order_status==='pending'&&x.cancel_requested?'取消处理中':states[x.order_status||x.state])||'处理中','申请编号：'+x.id].join('｜');
 const menus=new Map(),ttl=15*60*1000,maxMenus=1000;
 function menuFor(id){const m=menus.get(id);if(m&&m.until>Date.now())return m;menus.delete(id);return null;}
 function remember(id,items){
@@ -24,6 +24,17 @@ function pick(m,value){
 }
 export async function customerReply(message,openid,{availabilityToken,requestToken,deliveryToken,deliveryEnabled=false,paymentEnabled=false,supportToken,fetcher=fetch}={}){
  const t=String(message||'').trim();
+ const cancel=/^(?:取消支付|取消订单)(?:\s+([a-f0-9-]{36}))?$/.exec(t);
+ if(cancel){
+  if(!requestToken||typeof openid!=='string')return '取消服务暂不可用，请联系客服。';
+  try{
+   const r=await fetcher('https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/cancel',{method:'POST',headers:{Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify({openid,...(cancel[1]?{id:cancel[1]}:{})}),redirect:'error',signal:AbortSignal.timeout(10000)});
+   const d=await r.json();
+   if(!r.ok||!d.ok)return d.error==='ORDER_NOT_FOUND'?'没有找到您本人可取消的订单。':d.error==='INVALID_STATUS'?'已付款或已结束的订单不能直接取消，请联系客服。':'取消暂未成功，请稍后查询。';
+   menus.delete(openid);
+   return d.state==='cancelled'?'已取消您的购买申请。回复“商品”可重新选购。':'已申请取消支付，订单状态：取消处理中。请不要再使用原付款链接。待支付平台确认后由系统或客服完成关单。回复“我的订单”查询。';
+  }catch{return '取消结果暂未确认，请回复“我的订单”查询。';}
+ }
  const support=await supportReply(t,openid,{supportToken,fetcher});if(support!==null)return support;
  const claim=await deliveryReply(t,openid,{deliveryToken,fetcher,enabled:deliveryEnabled});if(claim!==null)return claim;
  const inv={token:availabilityToken,fetcher,onItems:items=>remember(openid,items)};
@@ -77,7 +88,7 @@ export async function customerReply(message,openid,{availabilityToken,requestTok
    if(d.state!=='pending'||!d.payUrl||d.cents!==selected.cents)return '订单正在核对中，请勿重复付款。请联系客服。';
    const u=new URL(d.payUrl);if(u.origin!=='https://pay.336sc.cn'||u.username||u.password||u.hash||u.search||!/^\/cashier\/[A-Za-z0-9_-]{1,64}$/.test(u.pathname))return '付款链接异常，请联系客服。';
    if(m)m.selected=null;
-   return '支付宝付款订单：\n'+selected.name+' · ¥'+(d.cents/100).toFixed(2)+'\n订单编号：'+d.requestId+'\n付款链接：'+u.href+'\n到账后请发送“我的订单”查询。'+(deliveryEnabled?'确认到账后发送“领取卡密 '+d.requestId+'”。':'当前自动发卡尚未开放。');
+   return '支付宝付款订单：\n'+selected.name+' · ¥'+(d.cents/100).toFixed(2)+'\n订单编号：'+d.requestId+'\n付款链接：'+u.href+'\n到账后请发送“我的订单”查询。未付款可发送“取消支付”。'+(deliveryEnabled?'确认到账后发送“领取卡密 '+d.requestId+'”。':'当前自动发卡尚未开放。');
   }catch{return '付款订单暂时无法确认，请勿重复付款，联系客服核对。';}
  }
  try{

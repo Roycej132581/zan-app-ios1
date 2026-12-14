@@ -139,3 +139,22 @@ test('archive only closed request display records, preserve pending online order
  assert.equal(listRequests(f.db).length,1);
  }finally{f.close()}
 });
+
+import {beginBuyerCancellation} from './src/requests.mjs';
+test('buyer cancellation is owner scoped, repeat safe, and preserves pending payment stock',async()=>{
+ const f=fixture({lookupStatus:'0'});try{
+ const a=await f.svc.checkout(input);
+ assert.throws(()=>beginBuyerCancellation(f.db,{openid:'buyer-B',id:a.requestId},f.key),/ORDER_NOT_FOUND/);
+ assert.equal(beginBuyerCancellation(f.db,{openid:input.openid},f.key).state,'cancel_requested');
+ assert.equal(beginBuyerCancellation(f.db,{openid:input.openid,id:a.requestId},f.key).newRequest,false);
+ assert.ok(status(f.db,input.openid,f.key)[0].cancel_requested);
+ assert.equal((await f.svc.checkout(input)).payUrl,undefined);
+ assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
+ await f.svc.notify(query(a));
+ assert.throws(()=>beginBuyerCancellation(f.db,{openid:input.openid,id:a.requestId},f.key),/INVALID_STATUS/);
+ const r=submit(f.db,catalog,{openid:'buyer-B',sku:'monthly',method:'alipay'},f.key);
+ assert.equal(beginBuyerCancellation(f.db,{openid:'buyer-B'},f.key).state,'cancelled');
+ assert.equal(status(f.db,'buyer-B',f.key)[0].state,'cancelled');
+ assert.equal(archiveRequests(f.db,{id:r.id,checked:true}).archived,1);
+ }finally{f.close()}
+});
