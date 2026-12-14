@@ -1,0 +1,26 @@
+name: Verify Xiaoniu QQ WebSocket gateway
+on:
+  push:
+    branches: [niuniu-qq-bot]
+    paths: ['qq-bot/ws-probe.mjs','.github/workflows/test-qq-gateway.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: xiaoniu-qq-gateway-probe
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Connect official gateway and check READY plus heartbeat ACK
+        env:
+          QQ_BOT_SECRET: ${{ secrets.QQ_APP_SECRET }}
+        run: node qq-bot/ws-probe.mjs
