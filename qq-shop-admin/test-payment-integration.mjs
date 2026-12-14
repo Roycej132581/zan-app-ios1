@@ -253,3 +253,51 @@ test('verified callback can recover a missing gateway trade ID without duplicate
  assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
  }finally{f.close()}
 });
+
+test('all four real catalog prices: signed simulated checkout, amount mismatch rejection, correct card and replay isolation',async()=>{
+ const f=fixture();
+ try{
+  const {readFileSync}=await import('node:fs');
+  const actual=JSON.parse(readFileSync(new URL('./src/catalog.json',import.meta.url),'utf8'));
+  const keys=()=>generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs8',format:'pem'}});
+  const merchant=keys(),platform=keys(),pid='test-catalog',now=()=>1797236363000,timestamp='1797236363';
+  const signed=fields=>{const d={...fields,sign_type:'RSA'};return {...d,sign:signFields(d,platform.privateKey)}};
+  const byOrder=new Map();let next=0,incorrect=false;
+  const client=createPaymentClient({pid,merchantPrivateKey:merchant.privateKey,platformPublicKey:platform.publicKey,callbackUrl:'https://example.invalid/notify',enabled:true,now,fetcher:async(url,opts)=>{
+   const p=Object.fromEntries(new URLSearchParams(opts.body));assert.ok(verifyFields(p,merchant.publicKey));assert.equal(p.pid,pid);
+   if(url.endsWith('/api/pay/create')){
+    const v=actual.variants.find(x=>x.name===p.name);assert.ok(v);assert.equal(p.money,(v.cents/100).toFixed(2));assert.equal(p.type,'alipay');
+    const tradeNo='catalog-trade-'+(++next);byOrder.set(p.out_trade_no,{tradeNo,money:p.money});
+    return Response.json(signed({code:0,trade_no:tradeNo,pay_type:'alipay',timestamp,pay_info:{jump:'https://pay.336sc.cn/cashier/'+tradeNo}}));
+   }
+   assert.ok(url.endsWith('/api/pay/query'));const v=byOrder.get(p.out_trade_no);assert.ok(v);assert.equal(p.trade_no,v.tradeNo);
+   return Response.json(signed({code:0,pid,type:'alipay',out_trade_no:p.out_trade_no,trade_no:v.tradeNo,money:incorrect?'0.01':v.money,status:'1',timestamp}));
+  }});
+  for(const [i,v] of actual.variants.entries()){
+   const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',f.key,iv),body=Buffer.concat([c.update('MOCK-CATALOG-'+i),c.final()]);
+   f.db.exec('INSERT INTO cards VALUES(?,?,?,?,NULL)','catalog-card-'+i,v.id,Buffer.concat([iv,c.getAuthTag(),body]).toString('base64'),i);
+  }
+  const service=paymentService({db:f.db,transaction:f.transaction,catalog:actual,key:f.key,client,enabled:true,now});
+  const orders=[];
+  for(const [i,v] of actual.variants.entries()){
+   const openid='catalog-buyer-'+i,data={openid,sku:v.id,cents:v.cents};
+   await assert.rejects(()=>service.checkout({...data,cents:v.cents+1}),/PRICE_CHANGED/);
+   const order=await service.checkout(data),duplicate=await service.checkout(data);assert.equal(order.id,duplicate.id);
+   assert.equal(order.cents,v.cents);assert.equal(order.state,'pending');
+   assert.throws(()=>claim(f.db,{id:order.requestId,openid},f.key),/NOT_PAID/);
+   const proof=signed({pid,type:'alipay',out_trade_no:order.id,trade_no:byOrder.get(order.id).tradeNo,money:(v.cents/100).toFixed(2),trade_status:'TRADE_SUCCESS',timestamp});
+   incorrect=true;await assert.rejects(()=>service.notify(new URLSearchParams(proof)),/ORDER_MISMATCH/);incorrect=false;
+   assert.throws(()=>claim(f.db,{id:order.requestId,openid},f.key),/NOT_PAID/);
+   await service.notify(new URLSearchParams(proof));
+   assert.throws(()=>claim(f.db,{id:order.requestId,openid:'other-buyer'},f.key),/ORDER_NOT_FOUND/);
+   const card=claim(f.db,{id:order.requestId,openid},f.key).card;assert.equal(card,'MOCK-CATALOG-'+i);
+   delivered(f.db,{id:order.requestId,openid},f.key);
+   await service.notify(new URLSearchParams(proof));
+   assert.equal(claim(f.db,{id:order.requestId,openid},f.key).card,card);
+   assert.equal(status(f.db,openid,f.key)[0].order_status,'delivered');
+   orders.push(order);
+  }
+  assert.equal(next,4);assert.equal(new Set(orders.map(x=>x.id)).size,4);
+  assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,4);
+ }finally{f.close()}
+});
