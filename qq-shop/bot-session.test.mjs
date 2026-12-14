@@ -35,5 +35,5 @@ assert.match(await groupMenuReply('<@!123> 购买 1',webOptions),/\/shop\/start\
 assert.match(await groupMenuReply('购买 2',webOptions),/缺货/);
 assert.match(await groupMenuReply('购买 3',webOptions),/无效/);
 assert.doesNotMatch(await groupMenuReply('提取卡密 SUPER-SECRET',webOptions),/SUPER-SECRET/);
-assert.match(await groupMenuReply('提取卡密',webOptions),/订单提取ID/);
+assert.match(await groupMenuReply('提取卡密',webOptions),/订单提取ID：https:\/\/[^\s]+\/shop\/pickup/);
 console.log('Public group menu and private pickup link routing passed');

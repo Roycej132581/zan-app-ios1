@@ -25,7 +25,7 @@ function receiptCookieValue(token,now){
  return receiptCookie+'='+token+'; Path=/shop/api; Max-Age='+Math.max(0,seconds)+'; Secure; HttpOnly; SameSite=Strict';
 }
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v);
-export async function webRoute(req,e,{stub,html,headers={},adminAuthorized=false,now=Date.now(),startHtml='',fetcher=fetch}){
+export async function webRoute(req,e,{stub,html,headers={},adminAuthorized=false,now=Date.now(),startHtml='',pickupHtml='',fetcher=fetch}){
  const url=new URL(req.url),p=url.pathname,h={...headers,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'};
  const wechat=wechatV1Enabled(e)&&new URL(e.SHOP_WECHAT_V1_CALLBACK_URL).origin===url.origin;
  const out=(d,status=200)=>Response.json(d,{status,headers:h});
@@ -33,6 +33,7 @@ export async function webRoute(req,e,{stub,html,headers={},adminAuthorized=false
  if(!publicEnabled(e))return new Response('自助购买暂未开放，请联系商家。',{status:503,headers:{...h,'Content-Type':'text/plain; charset=utf-8'}});
  return new Response(startHtml.replace('TURNSTILE_SITE_KEY',e.SHOP_TURNSTILE_SITE_KEY),{headers:{...h,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline' https://challenges.cloudflare.com; style-src 'unsafe-inline'; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"}});
  }
+ if(p==='/shop/pickup'&&req.method==='GET')return new Response(pickupHtml,{headers:{...h,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"}});
  if(p==='/shop'&&req.method==='GET')return new Response(html,{headers:{...h,'Content-Type':'text/html; charset=utf-8'}});
  if(p==='/shop/api/catalog'&&req.method==='GET'){try{const r=await stub.fetch('https://internal/availability'),d=await r.json();if(!r.ok||!d.ok||!Array.isArray(d.items))throw Error();return out({ok:true,items:d.items.map(({id,name,cents,available})=>({id,name,cents,available:available===true})),pilot:enabled(e),wechat:enabled(e)&&wechat,public:publicEnabled(e),receiptEnabled:e.SHOP_ALIPAY_RECEIPT_VERIFIED==='true'&&e.SHOP_WEB_CLAIM_ENABLED==='true'&&['api_trade_no','channel_trade_no','alipay_trade_no'].includes(e.SHOP_ALIPAY_RECEIPT_FIELD)})}catch{return out({error:'CATALOG_UNAVAILABLE'},503)}}
  if(req.method!=='POST')return out({error:'NOT_FOUND'},404);

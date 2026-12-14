@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>牛牛购物 · 查询订单和领卡</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef4fa;color:#18304b;font:16px/1.55 system-ui}main{max-width:590px;margin:auto;padding:24px 18px}
+section{background:white;border-radius:20px;padding:18px;margin:18px 0}h1{line-height:1.1;margin-top:8px}h2{font-size:19px}label,input{display:block}input{width:100%;margin:8px 0 14px;padding:12px;border:1px solid #a9bbca;border-radius:12px;font:inherit}
+button{min-height:44px;padding:10px 16px;border:0;border-radius:12px;background:#1762c2;color:white;font:inherit;cursor:pointer}button:disabled{opacity:.55;cursor:default}.secondary{background:#e7eff9;color:#18304b}a{color:#114f9c}article{border-top:1px solid #dce5ef;padding:8px 0 14px}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}#message{min-height:1.5em}#secret{font-family:monospace}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<p>牛牛购物</p><h1>查询订单和领卡</h1>
+<section aria-label="查单">
+<form id="lookupForm">
+<label for="pickup">私人订单提取 ID</label>
+<input id="pickup" type="password" spellcheck="false" autocapitalize="none" autocomplete="off" maxlength="170" placeholder="粘贴付款前保存的提取 ID" required>
+<div class="row"><button id="lookup" type="submit">查询订单</button><button id="clear" class="secondary" type="button">清除本页信息</button></div>
+</form>
+<p>微信和支付宝都用私人提取 ID 查单。它不是付款流水号，请不要发到 QQ 群里。</p>
+<p id="message" role="status" aria-live="polite"></p>
+<div id="orders" aria-label="订单列表"></div>
+</section>
+<section id="cardPanel" hidden aria-label="卡密">
+<h2>你的卡密</h2><label for="secret">请复制并单独保存</label><input id="secret" type="text" readonly autocomplete="off"><button id="copyCard" type="button">复制卡密</button>
+</section>
+<p><a href="/shop">返回商品页</a></p>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const sessionKey='niuniu-shop-private-id',validToken=t=>/^[a-f0-9]{64}\.[0-9]{13}\.[a-f0-9]{64}$/.test(t),uuid=t=>/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(t);
+const errors={UNAUTHORIZED:'提取 ID 无效或已过期。',ORDER_NOT_FOUND:'没有找到属于此提取 ID 的订单。',NOT_PAID:'还未核实到账。已付款的话稍等后再查询，不要重复付款。'};
+const status={paid:'已到账，可领卡',delivered:'已领取，可再次查看同一卡密',pending:'待付款或正在核对到账',cancelled:'订单已取消',requested:'待处理',expired:'订单已过期',rejected:'订单未受理'};
+const product={'qq-level-month':'月卡','qq-level-quarter':'季卡','qq-level-half-year':'半年卡','qq-level-year':'年卡'};
+let token='',busy=false;
+const say=s=>{el('message').textContent=s};
+function forgetCard(){el('secret').value='';el('cardPanel').hidden=true}
+function resetResults(){forgetCard();el('orders').replaceChildren()}
+function store(t){try{if(t)sessionStorage.setItem(sessionKey,t);else sessionStorage.removeItem(sessionKey)}catch{}}
+async function api(path,payload,credential){
+ const r=await fetch('/shop/api/'+path,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:JSON.stringify(payload)});
+ const d=await r.json();if(!r.ok||!d.ok)throw Error(errors[d.error]||'暂时无法操作，请稍后重试。');return d;
+}
+async function run(fn){if(busy)return;busy=true;el('lookup').disabled=true;el('pickup').disabled=true;el('clear').disabled=true;try{await fn()}catch(e){say(e.message)}finally{busy=false;el('lookup').disabled=false;el('pickup').disabled=false;el('clear').disabled=false}}
+async function claim(id,credential){
+ forgetCard();
+ const d=await api('claim',{id},credential);
+ if(d.requestId!==id||typeof d.card!=='string'||!d.card.trim()||d.card.length>4096)throw Error('领取结果异常，请稍后重试。');
+ el('secret').value=d.card;el('cardPanel').hidden=false;el('secret').focus();
+ try{await api('delivered',{id},credential);say('卡密已显示，请复制保存。')}catch{say('卡密已显示。领取记录暂未更新，下次仍可领取同一卡密。')}
+}
+async function lookup(credential){
+ const d=await api('status',{},credential);
+ if(!Array.isArray(d.items))throw Error('订单查询结果异常。');
+ token=credential;store(token);el('orders').replaceChildren();
+ for(const row of d.items){
+  if(!row||typeof row.id!=='string'||!uuid(row.id)||!Number.isSafeInteger(row.cents)||row.cents<=0)continue;
+  const box=document.createElement('article'),line=document.createElement('p');
+  const method=row.method==='wechat'?'微信':row.method==='alipay'?'支付宝':'订单';
+  line.textContent=(Object.hasOwn(product,row.sku)?product[row.sku]:'牛牛商品')+' · '+method+' · ¥'+(row.cents/100).toFixed(2)+' · '+(row.cancel_requested&&row.order_status==='pending'?'取消处理中':(Object.hasOwn(status,row.order_status||row.state)?status[row.order_status||row.state]:'处理中'));
+  box.append(line);
+  if(['paid','delivered'].includes(row.order_status)){
+   const b=document.createElement('button');b.type='button';b.textContent=row.order_status==='paid'?'领取卡密':'查看原卡密';b.onclick=()=>run(()=>claim(row.id,credential));box.append(b);
+  }
+  el('orders').append(box);
+ }
+ say(el('orders').childElementCount?'订单状态已更新。':'暂无订单。请核对是否使用了原提取 ID。');
+}
+el('lookupForm').onsubmit=e=>{e.preventDefault();return run(async()=>{
+ resetResults();const input=el('pickup').value.trim();if(input!==token){token='';store('')}
+ if(!validToken(input))throw Error('请输入完整的私人提取 ID。');await lookup(input);
+})};
+el('pickup').oninput=()=>{resetResults();say('')};
+el('clear').onclick=()=>{token='';store('');el('pickup').value='';resetResults();say('已清除本页信息。订单和卡密未删除。');el('pickup').focus()};
+el('copyCard').onclick=async()=>{if(el('cardPanel').hidden||!el('secret').value)return;
+ try{await navigator.clipboard.writeText(el('secret').value);say('已复制卡密。')}catch{el('secret').focus();el('secret').select();say('无法自动复制，已选中卡密，请手动复制。')}
+};
+addEventListener('pagehide',forgetCard);
+try{const t=sessionStorage.getItem(sessionKey)||'';if(validToken(t))el('pickup').value=t}catch{}
+</script>
+</body>
+</html>
