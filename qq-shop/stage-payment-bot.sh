@@ -6,7 +6,7 @@ umask 077
 repo=/opt/niuniu-qq-shop
 envfile=/etc/niuniu-qq-shop/runtime.env
 name=niuniu-qq-shop
-revision=2926dd7d9878cf3a860f081f709576d25e958101
+revision=cfb1ee303cc5e60d3065a3d575553480b3ac463f
 test -s "$envfile"
 test "$(docker inspect -f '{{.State.Running}}' "$name")" = true
 # Stop before making changes if the existing container has custom mounts or host networking.
