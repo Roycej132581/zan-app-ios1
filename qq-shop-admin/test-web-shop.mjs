@@ -16,3 +16,26 @@ test('buyer identity is derived from invite and never client input',async()=>{aw
 test('disabled checkout does not block existing order recovery',async()=>{const e={...env,SHOP_WEB_CHECKOUT_ENABLED:'false'};assert.equal((await route(req('/shop/api/checkout',{sku:'qq-level-month',cents:500}),e)).status,403);assert.equal((await route(req('/shop/api/status'),e)).status,200)});
 test('invalid price or claim identifier rejected',async()=>{assert.equal((await route(req('/shop/api/checkout',{sku:'qq-level-month',cents:0}))).status,400);assert.equal((await route(req('/shop/api/claim',{id:'bad'}))).status,400)});
 test('storefront script parses',()=>{const html=readFileSync(new URL('./src/storefront.html',import.meta.url),'utf8');new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]);assert.match(html,/rel='noopener noreferrer'/)});
+
+const publicEnv={...env,SHOP_WEB_PUBLIC_ENABLED:'true',SHOP_TURNSTILE_SITE_KEY:'mock_site_key',SHOP_TURNSTILE_SECRET:'mock-secret'};
+test('public start is disabled by default and requires genuine server-side verification',async()=>{
+ assert.equal((await route(req('/shop/api/start',{challenge:'mock'}))).status,503);
+ const good=async(url,opts)=>{assert.equal(url,'https://challenges.cloudflare.com/turnstile/v0/siteverify');assert.equal(JSON.parse(opts.body).secret,'mock-secret');return Response.json({success:true,hostname:'shop.example',action:'shop_start'})};
+ const a=await route(req('/shop/api/start',{challenge:'mock'}),publicEnv,{fetcher:good});
+ assert.equal(a.status,200);const v=await a.json();assert.ok(verifyInvite(v.token,publicEnv,now).canBuy);
+ const b=await (await route(req('/shop/api/start',{challenge:'mock'}),publicEnv,{fetcher:good})).json();
+ assert.equal(verifyInvite(v.token,publicEnv,now).openid,verifyInvite(b.token,publicEnv,now).openid);
+ for(const response of [{success:false},{success:true,hostname:'evil.example',action:'shop_start'},{success:true,hostname:'shop.example',action:'wrong'}]){
+ const denied=await route(req('/shop/api/start',{challenge:'mock'}),publicEnv,{fetcher:async()=>Response.json(response)});assert.equal(denied.status,400);}
+ assert.equal((await route(req('/shop/api/start',{challenge:'mock'},token,'https://evil.example'),publicEnv,{fetcher:good})).status,403);
+});
+test('public start page exposes only site key and keeps challenge CSP separate',async()=>{
+ const r=await route(new Request(origin+'/shop/start'),publicEnv,{startHtml:'site=TURNSTILE_SITE_KEY',headers:{'Content-Security-Policy':"default-src 'none'"}});
+ assert.equal(await r.text(),'site=mock_site_key');assert.match(r.headers.get('Content-Security-Policy'),/challenges.cloudflare.com/);
+ const shop=await route(new Request(origin+'/shop'),publicEnv,{headers:{'Content-Security-Policy':"default-src 'none'"}});
+ assert.equal(shop.headers.get('Content-Security-Policy'),"default-src 'none'");
+});
+test('pickup page has private input and copy controls',()=>{
+ const html=readFileSync(new URL('./src/storefront.html',import.meta.url),'utf8');assert.match(html,/id="pickup" type="password"/);assert.match(html,/id="lookup"/);assert.match(html,/id="copyId"/);
+ const start=readFileSync(new URL('./src/shop-start.html',import.meta.url),'utf8');new vm.Script(start.match(/<script>([\s\S]*?)<\/script>/)[1]);
+});
