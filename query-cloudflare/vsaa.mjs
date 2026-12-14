@@ -4,8 +4,8 @@ export async function queryVerifiedOwnerProfile({verifiedOwnerQQ,requestedQQ},en
  if(env.VSAA_AUTHORIZED_TEST!=='true')return {ok:false,error:'PROVIDER_DISABLED'};
  if(!env.VSAA_API_KEY)return {ok:false,error:'KEY_REQUIRED'};
  try{
- const url=new URL('https://api.vsaa.cn/api/qq/info.php');url.searchParams.set('action','uin.profile');url.searchParams.set('uin',verifiedOwnerQQ);
- const r=await fetchImpl(url,{headers:{'X-API-Key':env.VSAA_API_KEY,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(6000)});
+ const url=new URL('https://api.vsaa.cn/api/qq/info.php');url.searchParams.set('key',env.VSAA_API_KEY);url.searchParams.set('action','uin.profile');url.searchParams.set('uin',verifiedOwnerQQ);
+ const r=await fetchImpl(url,{headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(6000)});
  if(!r.ok)return {ok:false,error:r.status===429?'RATE_LIMIT':'UPSTREAM_UNAVAILABLE'};
  const b=await r.json();if(Number(b.code)!==200||String(b.data?.uin??'')!==verifiedOwnerQQ)return {ok:false,error:'UPSTREAM_UNAVAILABLE'};
  const d=b.data,clean=s=>typeof s==='string'&&s.trim()?s.slice(0,300):null,l=Number(d.qqLevel),t=Number(d.regTime);
