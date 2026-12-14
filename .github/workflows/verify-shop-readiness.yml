@@ -1,0 +1,42 @@
+name: Verify live V1.6 readiness without payments
+on:
+  push:
+    branches: [niuniu-qq-shop]
+    paths: ['.github/workflows/verify-shop-readiness.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read authenticated status and verify RSA connection
+        env:
+          SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const base='https://niuniu-qq-shop-admin.roycej132.workers.dev';
+          if(!process.env.SHOP_ADMIN_TOKEN)throw Error('MISSING_ADMIN');
+          const get=async(path,body)=>{
+           const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+process.env.SHOP_ADMIN_TOKEN,'Content-Type':'application/json','Cache-Control':'no-cache'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(20000)});
+           let d;try{d=await r.json()}catch{d={error:'INVALID_JSON'}}
+           return {status:r.status,d};
+          };
+          const {d:c}=await get('/api/payment-config');
+          if(!c.ok||c.accepting||c.verified||c.deliveryEnabled)throw Error('UNEXPECTED_PAYMENT_GATE');
+          console.log('KEY_CONFIGURATION='+Boolean(c.configured));
+          const {d:o}=await get('/api/overview');
+          if(!o.ok)throw Error('OVERVIEW_FAILED');
+          const prod=o.runtime?.find(x=>x.mode==='production');
+          console.log('PRODUCTION_BOT_STATE='+(['heartbeat','offline','stale','unverified'].includes(prod?.state)?prod.state:'unknown'));
+          if(Number.isFinite(prod?.updated))console.log('PRODUCTION_HEARTBEAT_AGE_SECONDS='+Math.max(0,Math.floor((Date.now()-prod.updated)/1000)));
+          for(let i=0;i<3;i++){
+           const {status,d}=await get('/api/payment-diagnostic',{checked:true});
+           if(status===200&&d.ok&&d.signed&&d.merchantMatched){console.log('RSA_READ_ONLY_VERIFIED');break;}
+           const err=typeof d.error==='string'&&/^[A-Z_]{1,50}$/.test(d.error)?d.error:'UNKNOWN';
+           console.log('RSA_CHECK_HTTP_'+status+'_'+err);
+           if(status!==404)break;
+           await new Promise(r=>setTimeout(r,3000));
+          }
+          console.log('NO_ORDERS_CREATED_PAYMENT_REMAINS_DISABLED');
+          JS
