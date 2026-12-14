@@ -1,0 +1,20 @@
+name: QQ shop integrated payment tests
+on:
+  push:
+    branches: [niuniu-qq-shop-payment-integration]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check qq-shop-admin/src/index.mjs
+      - run: node --test qq-shop/bot-*.test.mjs
+      - run: node --test qq-shop-admin/test-*.mjs
