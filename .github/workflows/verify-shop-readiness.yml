@@ -38,5 +38,9 @@ jobs:
            if(status!==404)break;
            await new Promise(r=>setTimeout(r,3000));
           }
+          // Credential-free comparative probe from GitHub runner; never follow redirects or create orders.
+          for(const [label,path,method] of [['ROOT','/','HEAD'],['MERCHANT','/api/merchant/info','POST']]){
+           try{const r=await fetch('https://pay.336sc.cn'+path,{method,redirect:'manual',signal:AbortSignal.timeout(15000),...(method==='POST'?{headers:{'Content-Type':'application/x-www-form-urlencoded'},body:''}:{})});console.log('RUNNER_'+label+'_HTTP_'+r.status);await r.body?.cancel();}catch(e){console.log('RUNNER_'+label+'_'+(['TimeoutError','AbortError'].includes(e?.name)?'TIMEOUT':'NETWORK_FAILED'));}
+          }
           console.log('NO_ORDERS_CREATED_PAYMENT_REMAINS_DISABLED');
           JS

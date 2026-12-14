@@ -15,7 +15,7 @@ function mock({status='1',change={},payUrl='https://pay.336sc.cn/cashier/test-tr
  const fetcher=async(url,options)=>{
   calls++;
   assert.equal(options.method,'POST');
-  assert.equal(options.redirect,'error');
+  assert.equal(options.redirect,'manual');
   const req=Object.fromEntries(new URLSearchParams(options.body));
   assert.equal(req.pid,pid);
   assert.ok(verifyFields(req,merchant.publicKey));
@@ -102,4 +102,13 @@ test('Web Crypto RSA interoperates with Node signatures without accepting tamper
 test('diagnostic separates canonical and key import errors and does not leak private input',async()=>{
  await assert.rejects(()=>signFieldsWeb({name:'bad&name'},merchant.privateKey),{message:'PAYMENT_CANONICAL_FAILED'});
  await assert.rejects(()=>signFieldsWeb({pid},'not-a-key'),{message:'PAYMENT_RSA_IMPORT_FAILED'});
+});
+
+test('provider redirects are not followed and network failures are classified',async()=>{
+ for(const [response,code] of [[{status:302,ok:false},'PAYMENT_HTTP_REDIRECT'],[{status:403,ok:false},'PAYMENT_HTTP_FORBIDDEN'],[{status:429,ok:false},'PAYMENT_HTTP_RATE_LIMIT']]){
+ const client=createPaymentClient({...config,enabled:true,fetcher:async(_,options)=>{assert.equal(options.redirect,'manual');return response}});
+ await assert.rejects(()=>client.merchantCheck(),{message:code});
+ }
+ const client=createPaymentClient({...config,enabled:true,fetcher:async()=>{throw Object.assign(new Error('private detail'),{name:'TimeoutError'})}});
+ await assert.rejects(()=>client.merchantCheck(),{message:'PAYMENT_NETWORK_TIMEOUT'});
 });

@@ -95,7 +95,10 @@ export function createPaymentClient({pid,merchantPrivateKey,platformPublicKey,ca
   const payload={...fields,pid:merchant,timestamp:String(Math.floor(now()/1000)),sign_type:'RSA'};
   try{payload.sign=await signFieldsWeb(payload,merchantPrivateKey)}catch(e){if(['PAYMENT_CANONICAL_FAILED','PAYMENT_RSA_IMPORT_FAILED','PAYMENT_RSA_OPERATION_FAILED','PAYMENT_SIGNATURE_ENCODING_FAILED'].includes(e.message))throw e;fail('PAYMENT_SIGN_FAILED')}
   // Form encoding is a provisional transport choice; verify with provider before enabling.
-  let r;try{r=await fetcher(origin+path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(payload).toString(),redirect:'error',signal:AbortSignal.timeout(10000)})}catch{fail('PAYMENT_NETWORK_FAILED')}
+  let r;try{r=await fetcher(origin+path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(payload).toString(),redirect:'manual',signal:AbortSignal.timeout(15000)})}catch(e){if(['TimeoutError','AbortError'].includes(e?.name))fail('PAYMENT_NETWORK_TIMEOUT');fail('PAYMENT_NETWORK_FAILED')}
+  if(r.status>=300&&r.status<400)fail('PAYMENT_HTTP_REDIRECT');
+  if(r.status===403)fail('PAYMENT_HTTP_FORBIDDEN');
+  if(r.status===429)fail('PAYMENT_HTTP_RATE_LIMIT');
   if(!r.ok)fail('PAYMENT_HTTP_ERROR');
   let d;try{d=await r.json()}catch{fail('PAYMENT_RESPONSE_FORMAT')}
   if(!(await verifyFieldsWeb(d,platformPublicKey))||!fresh(d,now))fail('INVALID_RESPONSE_SIGNATURE');
