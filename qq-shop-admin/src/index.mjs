@@ -78,7 +78,7 @@ export class Inventory extends DurableObject {
  if(p==='/tickets'&&req.method==='GET')return out({ok:true,items:listTickets(this.sql)});
  if(['/ticket-open','/ticket-mine','/ticket-answer'].includes(p)&&req.method==='POST'){
  try{const raw=await req.text();if(raw.length>4096)return out({error:'TOO_LARGE'},413);const data=JSON.parse(raw);const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);const result=this.ctx.storage.transactionSync(()=>p==='/ticket-open'?{item:openTicket(this.sql,data,key)}:p==='/ticket-mine'?{items:myTickets(this.sql,data.openid,key)}:answerTicket(this.sql,data));return out({ok:true,...result});}catch(e){return out({error:['INVALID_BUYER','INVALID_TOPIC','TICKET_LIMIT','INVALID_INPUT','INVALID_STATUS'].includes(e.message)?e.message:'TICKET_FAILED'},400);}}
- if(p==='/requests'&&req.method==='GET')return out({ok:true,items:this.ctx.storage.transactionSync(()=>listRequests(this.sql))});
+ if(p==='/requests'&&req.method==='GET')return out({ok:true,items:this.ctx.storage.transactionSync(()=>{markExpiredPaymentRequests(this.sql);return listRequests(this.sql);})});
  if(p==='/request-archive'&&req.method==='POST'){
  try{const raw=await req.text();if(raw.length>512)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);return out({ok:true,...this.ctx.storage.transactionSync(()=>archiveRequests(this.sql,d))});}catch(e){return out({error:['INVALID_INPUT','INVALID_STATUS'].includes(e.message)?e.message:'ARCHIVE_FAILED'},400);}
  }
@@ -100,7 +100,7 @@ export class Inventory extends DurableObject {
  }
  if(['/buyer-status','/buyer-request','/request-review'].includes(p)&&req.method==='POST'){
  try{const raw=await req.text();if(raw.length>4096)return out({error:'TOO_LARGE'},413);const d=JSON.parse(raw);const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
- const result=this.ctx.storage.transactionSync(()=>p==='/buyer-status'?{items:status(this.sql,d.openid,key)}:p==='/buyer-request'?{item:submit(this.sql,catalog,d,key)}:review(this.sql,catalog,d));
+ const result=this.ctx.storage.transactionSync(()=>p==='/buyer-status'?{items:(markExpiredPaymentRequests(this.sql),status(this.sql,d.openid,key))}:p==='/buyer-request'?{item:submit(this.sql,catalog,d,key)}:review(this.sql,catalog,d));
  if(p==='/buyer-status'&&settlementEnabled(this.env)&&result.items.some(x=>x.order_status==='pending'&&x.order_id)){
   const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),enabled:true});
   this.ctx.waitUntil(reconcileOwned(this.sql,service,result.items).catch(()=>{}));

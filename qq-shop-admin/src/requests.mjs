@@ -1,6 +1,5 @@
 import {randomUUID,createHmac} from 'node:crypto';
 import {createOrder,getCard,markSent} from './orders.mjs';
-import {markExpiredPaymentRequests} from './payment-recovery.mjs';
 const one=(db,q,...v)=>db.exec(q,...v).toArray()[0];
 const bad=code=>{throw Error(code)};
 export function initRequests(db){db.exec("CREATE TABLE IF NOT EXISTS qq_requests(id TEXT PRIMARY KEY,buyer_key TEXT NOT NULL,sku TEXT NOT NULL,cents INTEGER NOT NULL,method TEXT NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,order_id TEXT UNIQUE)");db.exec("CREATE INDEX IF NOT EXISTS qq_requests_buyer ON qq_requests(buyer_key,created)");db.exec("CREATE TABLE IF NOT EXISTS qq_request_archive(id TEXT PRIMARY KEY,archived INTEGER NOT NULL)");db.exec("CREATE TABLE IF NOT EXISTS payment_cancel_requests(order_id TEXT PRIMARY KEY,requested INTEGER NOT NULL)");}
@@ -8,14 +7,14 @@ const keyFor=(id,key)=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(id)?c
 const fields="r.id,r.sku,r.cents,r.method,r.created,r.state,r.order_id,o.status AS order_status,c.requested AS cancel_requested";
 const join=" FROM qq_requests r LEFT JOIN shop_orders o ON r.order_id=o.id LEFT JOIN payment_cancel_requests c ON c.order_id=r.order_id";
 function expire(db){db.exec("UPDATE qq_requests SET state='expired' WHERE state='requested' AND created<?",Date.now()-86400000);}
-export function status(db,openid,key){expire(db);markExpiredPaymentRequests(db);return db.exec("SELECT "+fields+join+" WHERE r.buyer_key=? ORDER BY r.created DESC LIMIT 5",keyFor(openid,key)).toArray();}
+export function status(db,openid,key){expire(db);return db.exec("SELECT "+fields+join+" WHERE r.buyer_key=? ORDER BY r.created DESC LIMIT 5",keyFor(openid,key)).toArray();}
 export function submit(db,catalog,data,key){const k=keyFor(data.openid,key),sku=catalog.variants.find(x=>x.id===data.sku);if(!sku||data.method!=='alipay')bad('INVALID_INPUT');expire(db);
 const existing=one(db,"SELECT "+fields+join+" WHERE r.buyer_key=? AND (r.state='requested' OR (r.state='accepted' AND o.status='pending')) ORDER BY r.created DESC LIMIT 1",k);if(existing)return existing;
 if(!one(db,'SELECT id FROM cards WHERE sku=? AND order_id IS NULL LIMIT 1',sku.id))bad('NO_STOCK');
 if(one(db,"SELECT COUNT(*) AS n FROM qq_requests WHERE state='requested'").n>=100)bad('REQUEST_LIMIT');
 const id=randomUUID();db.exec("INSERT INTO qq_requests(id,buyer_key,sku,cents,method,created,state) VALUES(?,?,?,?,?,?,'requested')",id,k,sku.id,sku.cents,data.method,Date.now());return one(db,"SELECT "+fields+join+" WHERE r.id=?",id);}
 const terminalRequest="(r.state IN ('rejected','expired','cancelled') OR (r.state='accepted' AND o.status='cancelled'))";
-export function listRequests(db){expire(db);markExpiredPaymentRequests(db);return db.exec("SELECT "+fields+join+" WHERE NOT EXISTS (SELECT 1 FROM qq_request_archive a WHERE a.id=r.id) ORDER BY r.created DESC LIMIT 100").toArray();}
+export function listRequests(db){expire(db);return db.exec("SELECT "+fields+join+" WHERE NOT EXISTS (SELECT 1 FROM qq_request_archive a WHERE a.id=r.id) ORDER BY r.created DESC LIMIT 100").toArray();}
 export function archiveRequests(db,data){
  if(data?.checked!==true||!(data.allClosed===true||typeof data.id==='string'&&/^[a-f0-9-]{36}$/.test(data.id)))bad('INVALID_INPUT');
  expire(db);
