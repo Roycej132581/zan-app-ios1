@@ -18,11 +18,36 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - name: Check deployment credentials
+      - name: Normalize and verify deployment credentials
         run: |
-          set -eu
-          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN"; exit 1; }
-          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID"; exit 1; }
+          python - <<'PY'
+          import os, re, json, urllib.request, urllib.error
+          token=os.environ.get('CLOUDFLARE_API_TOKEN','').strip().strip('"').strip("'").strip()
+          token=re.sub(r'^Bearer\s+', '', token, flags=re.I)
+          token=re.sub(r'\s+', '', token)
+          account=os.environ.get('CLOUDFLARE_ACCOUNT_ID','').strip().strip('"').strip("'").strip()
+          if not re.fullmatch(r'[A-Za-z0-9_-]{20,256}',token):
+              raise SystemExit('::error::API Token format invalid: use only the generated token, not its name or the verification command.')
+          if not re.fullmatch(r'[a-fA-F0-9]{32}',account):
+              raise SystemExit('::error::Account ID format invalid: expected 32 hexadecimal characters.')
+          print('::add-mask::'+token,flush=True)
+          print('::add-mask::'+account,flush=True)
+          req=urllib.request.Request('https://api.cloudflare.com/client/v4/user/tokens/verify',headers={'Authorization':'Bearer '+token})
+          try:
+              with urllib.request.urlopen(req,timeout=20) as res:
+                  result=json.load(res)
+          except urllib.error.HTTPError as e:
+              try:
+                  codes=[x.get('code') for x in json.load(e).get('errors',[])]
+              except Exception:
+                  codes=[]
+              raise SystemExit(f'::error::Cloudflare token verification rejected (HTTP {e.code}, codes {codes})')
+          if not result.get('success') or result.get('result',{}).get('status')!='active':
+              raise SystemExit('::error::Cloudflare token is not active.')
+          with open(os.environ['GITHUB_ENV'],'a') as out:
+              out.write('CLOUDFLARE_API_TOKEN='+token+'\nCLOUDFLARE_ACCOUNT_ID='+account+'\n')
+          print('Cloudflare API token verified active; account ID format valid.')
+          PY
       - uses: actions/checkout@v4
         with:
           ref: main
