@@ -3,6 +3,7 @@ import {createCipheriv,createHmac,randomBytes,randomUUID,timingSafeEqual} from '
 import catalog from './catalog.json';
 import html from './admin.html';
 import storefront from './storefront.html';
+import startHtml from './shop-start.html';
 import {webRoute} from './web-shop.mjs';
 import {setup,listOrders,createOrder,confirmOrder,cancelOrder,getCard,markSent,inventoryCounts} from './orders.mjs';
 import {initRequests,status,submit,listRequests,archiveRequests,beginBuyerCancellation,saveBuyerContact,adminBuyerContact,review,claim,delivered} from './requests.mjs';
@@ -167,9 +168,9 @@ export default {async scheduled(event,env,ctx){
  const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));
  ctx.waitUntil(stub.fetch('https://internal/payment-reconcile-batch',{method:'POST'}).then(r=>{if(!r.ok)throw Error('RECONCILE_BATCH_FAILED')}));
  },async fetch(req,env){const p=new URL(req.url).pathname;
- if(p==='/shop'||p.startsWith('/shop/api/')||p==='/api/web-invite'){
+ if(p==='/shop'||p==='/shop/start'||p.startsWith('/shop/api/')||p==='/api/web-invite'){
  const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));
- return webRoute(req,env,{stub,html:storefront,headers,adminAuthorized:validAuth(req,env)});
+ return webRoute(req,env,{stub,html:storefront,startHtml,headers,adminAuthorized:validAuth(req,env)});
  }
  if(p==='/'&&req.method==='GET')return new Response(html,{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});if(p==='/health'&&req.method==='GET')return out({ok:true,configured:typeof env.SHOP_ADMIN_TOKEN==='string'&&env.SHOP_ADMIN_TOKEN.length>=32&&/^[a-f0-9]{64}$/.test(env.SHOP_CARD_KEY||''),mode:'manual-orders',appid:'1906469503'});
  if(['/pay/mengbai/pilot-notify','/pay/mengbai/notify'].includes(p)&&['GET','POST'].includes(req.method)){
