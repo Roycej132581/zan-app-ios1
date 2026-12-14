@@ -1,4 +1,4 @@
-name: Inspect recent live checkout without changing orders
+name: Reconcile existing checkout by signed provider query only
 on:
   push:
     branches: [niuniu-qq-shop]
@@ -30,5 +30,14 @@ jobs:
           for(const row of rows.slice(0,5)){
             console.log(JSON.stringify({cents:row.cents,state:row.state,orderStatus:row.order_status,hasTradeNo:!!row.trade_no,created:row.created,paid:!!row.paid_at}));
           }
-          console.log('NO_ORDERS_CREATED_OR_MODIFIED');
+          const target=rows.find(x=>x.created===1797244260068&&x.cents===500&&x.state==='review');
+          if(target){
+            const r=await fetch(base+'/api/payment-reconcile',{method:'POST',headers:{Authorization:'Bearer '+process.env.SHOP_ADMIN_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({id:target.order_id}),redirect:'error',signal:AbortSignal.timeout(25000)});
+            const d=await r.json();
+            console.log('SIGNED_RECONCILE_HTTP='+r.status);
+            console.log('SIGNED_RECONCILE_RESULT='+ (r.ok&&d.ok?d.state:typeof d.error==='string'&&/^[A-Z_]{1,50}$/.test(d.error)?d.error:'UNKNOWN'));
+            const updated=(await get('payment-orders')).items.find(x=>x.order_id===target.order_id);
+            console.log('RECONCILED_STATE='+updated?.state+' HAS_TRADE_NO='+Boolean(updated?.trade_no));
+          }
+          console.log('NO_NEW_ORDERS_OR_CHARGES_INITIATED');
           JS
