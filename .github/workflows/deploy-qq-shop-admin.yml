@@ -111,6 +111,11 @@ jobs:
                 echo PAYMENT_RSA_READ_ONLY_NOT_VERIFIED
                 jq -r '.error // "UNKNOWN"' "$tmp/diagnostic" 2>/dev/null || true
               fi
+              if curl -sS --max-time 55 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" -H 'Content-Type: application/json' --data '{"checked":true,"compareQuery":true}' "$url/api/payment-diagnostic" -o "$tmp/compare" && jq -e '.ok and .signed' "$tmp/compare" >/dev/null; then
+                jq -c '{queryComparison}' "$tmp/compare"
+              else
+                echo QUERY_COMPARISON_UNAVAILABLE
+              fi
               echo 'V1.6 deployed with existing secrets intact; read-only smoke checks and paused checkout passed; existing enablement flags preserved.'
               exit 0
             fi

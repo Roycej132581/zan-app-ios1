@@ -84,6 +84,16 @@ export function parseNotification(query){
 function matchOrder(fields,expected,pid){
  if(!expected||fields.pid!==pid||fields.type!=='alipay'||fields.out_trade_no!==orderId(expected.id)||fields.trade_no!==orderId(expected.tradeNo)||centsFromMoney(fields.money)!==expected.cents)fail('ORDER_MISMATCH');
 }
+// Classify only already-verified provider error responses; never expose arbitrary response text.
+// An order-not-found classification is diagnostic, not proof that a payment cannot arrive.
+export function rejectionReason(d){
+ const msg=[d.msg,d.message,d.error].filter(x=>typeof x==='string').join(' ').slice(0,500);
+ if(/订单(?:不存在|未找到)|(?:未找到|查无|找不到)(?:该|此)?订单|order\s+(?:not found|does not exist)/i.test(msg))return 'PAYMENT_REJECTED_ORDER_NOT_FOUND';
+ if(/(?:参数|订单号).{0,12}(?:错误|无效|缺失|不能为空|不正确)|(?:invalid|missing)\s+(?:parameter|order id)/i.test(msg))return 'PAYMENT_REJECTED_PARAMETER';
+ if(/(?:通道|渠道).{0,16}(?:关闭|不可用|未开通|维护)|(?:channel|method).{0,16}(?:unavailable|disabled)/i.test(msg))return 'PAYMENT_REJECTED_CHANNEL';
+ if(/(?:金额).{0,16}(?:限制|过低|过高|不支持|错误)|(?:invalid|minimum|maximum)\s+amount/i.test(msg))return 'PAYMENT_REJECTED_AMOUNT';
+ return 'PAYMENT_REJECTED';
+}
 export function createPaymentClient({pid,merchantPrivateKey,platformPublicKey,callbackUrl,enabled=false,fetcher=fetch,now=Date.now}={}){
  const merchant=textField(pid,128);if(!/^[A-Za-z0-9_-]+$/.test(merchant))fail('INVALID_PID');
  const callback=notifyUrl(callbackUrl);
@@ -102,7 +112,7 @@ export function createPaymentClient({pid,merchantPrivateKey,platformPublicKey,ca
   if(!r.ok)fail('PAYMENT_HTTP_ERROR');
   let d;try{d=await r.json()}catch{fail('PAYMENT_RESPONSE_FORMAT')}
   if(!(await verifyFieldsWeb(d,platformPublicKey))||!fresh(d,now))fail('INVALID_RESPONSE_SIGNATURE');
-  if(d.code!==0&&d.code!=='0')fail('PAYMENT_REJECTED');
+  if(d.code!==0&&d.code!=='0')fail(rejectionReason(d));
   return d;
  }
  async function merchantCheck(){

@@ -112,3 +112,17 @@ test('provider redirects are not followed and network failures are classified',a
  const client=createPaymentClient({...config,enabled:true,fetcher:async()=>{throw Object.assign(new Error('private detail'),{name:'TimeoutError'})}});
  await assert.rejects(()=>client.merchantCheck(),{message:'PAYMENT_NETWORK_TIMEOUT'});
 });
+
+test('signed provider rejection classifies missing order without exposing arbitrary message; unsigned errors never count',async()=>{
+ const msg='订单不存在';
+ const client=createPaymentClient({...config,enabled:true,fetcher:async()=>response(signed({code:-1,msg,timestamp}))});
+ await assert.rejects(()=>client.lookupOrder(expected),/PAYMENT_REJECTED_ORDER_NOT_FOUND/);
+ const invalid=createPaymentClient({...config,enabled:true,fetcher:async()=>response(signed({code:-1,msg,timestamp},merchant.privateKey))});
+ await assert.rejects(()=>invalid.lookupOrder(expected),/INVALID_RESPONSE_SIGNATURE/);
+ const unknown=createPaymentClient({...config,enabled:true,fetcher:async()=>response(signed({code:-1,msg:'unclassified confidential string',timestamp}))});
+ await assert.rejects(()=>unknown.lookupOrder(expected),{message:'PAYMENT_REJECTED'});
+});
+test('lookup using merchant reference alone is supported without inventing a gateway trade id',async()=>{
+ const client=createPaymentClient({...config,enabled:true,fetcher:async(url,opts)=>{assert.ok(url.endsWith('/api/pay/query'));const p=Object.fromEntries(new URLSearchParams(opts.body));assert.equal(p.out_trade_no,expected.id);assert.equal(p.trade_no,undefined);return response(signed({code:0,...paid,status:'1'}));}});
+ assert.deepEqual(await client.lookupOrder({id:expected.id,cents:expected.cents}),{...expected,status:'1'});
+});

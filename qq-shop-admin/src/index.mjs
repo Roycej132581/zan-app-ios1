@@ -50,7 +50,15 @@ export class Inventory extends DurableObject {
  if(p==='/payment-diagnostic'&&req.method==='POST'){
  try{
  const raw=await req.text();if(raw.length>128||JSON.parse(raw).checked!==true)return out({error:'INVALID_INPUT'},400);
- return out({ok:true,...await clientFor(this.env,{diagnostic:true}).merchantCheck()});
+ const input=JSON.parse(raw),client=clientFor(this.env,{diagnostic:true});
+ const merchant=await client.merchantCheck();
+ if(input.compareQuery!==true)return out({ok:true,...merchant});
+ const pilot=await pilotStatus(this.ctx.storage);
+ if(pilot?.state!=='paid'||!pilot.queryVerified||!pilot.tradeNo)return out({ok:true,...merchant,queryComparison:{available:false}});
+ const inspect=async expected=>{try{const x=await client.lookupOrder(expected);return {verified:true,paid:x.status==='1'};}catch(e){const code=typeof e.message==='string'&&/^(PAYMENT_[A-Z_]{1,60}|INVALID_[A-Z_]{1,60}|ORDER_MISMATCH)$/.test(e.message)?e.message:'QUERY_FAILED';return {verified:false,error:code};}};
+ const expected={id:pilot.id,cents:pilot.cents};
+ return out({ok:true,...merchant,queryComparison:{available:true,both:await inspect({...expected,tradeNo:pilot.tradeNo}),merchantOnly:await inspect(expected)}});
+
  }catch(e){const allowed=['NOT_CONFIGURED','PAYMENT_HTTP_ERROR','INVALID_RESPONSE_SIGNATURE','PAYMENT_REJECTED','MERCHANT_MISMATCH','MERCHANT_KEY_INVALID','PLATFORM_KEY_INVALID','PAYMENT_SIGN_FAILED','PAYMENT_CANONICAL_FAILED','PAYMENT_RSA_IMPORT_FAILED','PAYMENT_RSA_OPERATION_FAILED','PAYMENT_SIGNATURE_ENCODING_FAILED','PAYMENT_NETWORK_FAILED','PAYMENT_NETWORK_TIMEOUT','PAYMENT_HTTP_REDIRECT','PAYMENT_HTTP_FORBIDDEN','PAYMENT_HTTP_RATE_LIMIT','PAYMENT_RESPONSE_FORMAT'];return out({error:allowed.includes(e.message)?e.message:'PAYMENT_DIAGNOSTIC_FAILED'},400);}
  }
  if(p==='/payment-config'&&req.method==='GET')return out({ok:true,...paymentConfiguration(this.env,this.sql),releaseEvidence:pilotReleaseEvidence(await pilotStatus(this.ctx.storage))});
