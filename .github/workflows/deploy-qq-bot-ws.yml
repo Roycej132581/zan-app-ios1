@@ -49,7 +49,7 @@ jobs:
           auth="Authorization: Bearer $secret"
           if [ "$continuous" = false ]; then trap 'curl -fsS --max-time 15 -X POST -H "$auth" "$url/stop" >/dev/null || true' EXIT; fi
           for i in 1 2 3 4 5; do
-            if curl -fsS --max-time 30 -X POST -H "$auth" "$url/start" -o /tmp/ws-start.json; then cat /tmp/ws-start.json; break; fi
+            if curl -fsS --max-time 30 -X POST -H "$auth" "$url/start" -o /tmp/ws-start.json; then cat /tmp/ws-start.json; printf '\n'; break; fi
             sleep 3
           done
           for i in $(seq 1 12); do
@@ -58,7 +58,7 @@ jobs:
               echo "Cloudflare live gateway READY and heartbeat verified."
               exit 0
             fi
-            if [ -s /tmp/ws-status.json ]; then cat /tmp/ws-status.json; fi
+            if [ -s /tmp/ws-status.json ]; then cat /tmp/ws-status.json; printf '\n'; fi
             sleep 4
           done
           exit 1
