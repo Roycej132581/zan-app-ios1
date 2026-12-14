@@ -39,3 +39,12 @@ test('pickup page has private input and copy controls',()=>{
  const html=readFileSync(new URL('./src/storefront.html',import.meta.url),'utf8');assert.match(html,/id="pickup" type="password"/);assert.match(html,/id="lookup"/);assert.match(html,/id="copyId"/);
  const start=readFileSync(new URL('./src/shop-start.html',import.meta.url),'utf8');new vm.Script(start.match(/<script>([\s\S]*?)<\/script>/)[1]);
 });
+
+test('receipt route requires the private buyer session and validates bill number',async()=>{
+ const receipt='2026121422000000000000000001',n=calls.length;
+ assert.equal((await route(req('/shop/api/receipt-claim',{receipt},'bad'))).status,401);
+ assert.equal((await route(req('/shop/api/receipt-claim',{receipt:'not-a-receipt'}))).status,400);
+ assert.equal(calls.length,n);
+ await route(req('/shop/api/receipt-claim',{receipt,openid:'victim'}));
+ assert.deepEqual(calls.at(-1),{path:'/buyer-receipt-claim',data:{openid:verifyInvite(token,env,now).openid,receipt}});
+});
