@@ -1,28 +1,40 @@
 import {shopReply} from './bot-menu.mjs';
 const api='https://api.bot.qq.com';
+async function stageFetch(fetcher,stage,url,opts){
+ let response;
+ try{response=await fetcher(url,opts);}catch(e){
+ const cause=e?.cause?.code||e?.code;
+ const reason=e?.name==='TimeoutError'||e?.name==='AbortError'?'TIMEOUT':cause==='ENOTFOUND'||cause==='EAI_AGAIN'?'DNS':cause==='ECONNREFUSED'?'REFUSED':cause==='ECONNRESET'?'RESET':cause==='ENETUNREACH'||cause==='EHOSTUNREACH'?'UNREACHABLE':cause==='UND_ERR_CONNECT_TIMEOUT'?'TIMEOUT':'NETWORK';
+ throw Error(stage+'_'+reason);
+ }
+ if(!response.ok)throw Error(stage+'_HTTP_'+response.status);
+ try{return await response.json()}catch{throw Error(stage+'_INVALID_RESPONSE')}
+}
 export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=180000,log=console.log,reply=shopReply,signal,onHeartbeat=()=>{},onOffline=()=>{}}){
  if(!secret)throw Error('MISSING_SECRET');
  if(!Number.isSafeInteger(durationMs)||durationMs<1000||durationMs>3600000)throw Error('INVALID_DURATION');
- const a=await fetcher(api+'/app/getAppAccessToken',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({appId:'1906469503',clientSecret:secret}),redirect:'error',signal:AbortSignal.timeout(12000)});
- const t=await a.json();if(!a.ok||typeof t.access_token!=='string'||!t.access_token)throw Error('TOKEN_FAILED');
+ const t=await stageFetch(fetcher,'TOKEN',api+'/app/getAppAccessToken',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({appId:'1906469503',clientSecret:secret}),redirect:'error',signal:AbortSignal.timeout(12000)});
+ if(typeof t.access_token!=='string'||!t.access_token)throw Error('TOKEN_REJECTED');
+ log('QQ token accepted');
  const auth='QQBot '+t.access_token;
- const g=await fetcher(api+'/gateway/bot',{headers:{Authorization:auth},redirect:'error',signal:AbortSignal.timeout(12000)});
- const d=await g.json();if(!g.ok||typeof d.url!=='string'||Number(d.shards||1)!==1)throw Error('GATEWAY_FAILED');
+ const d=await stageFetch(fetcher,'DISCOVERY',api+'/gateway/bot',{headers:{Authorization:auth},redirect:'error',signal:AbortSignal.timeout(12000)});
+ if(typeof d.url!=='string'||Number(d.shards||1)!==1)throw Error('DISCOVERY_REJECTED');
+ log('QQ gateway discovered');
  const u=new URL(d.url);if(u.protocol!=='wss:'||!/(^|\.)qq\.com$/.test(u.hostname)||u.username||u.password)throw Error('INVALID_GATEWAY');
- let ws,heartbeat,seq=null,ready=false,ack=false,closed=false,sent=0,failed=0,deadline,replyChain=Promise.resolve(),lastBeat=0;
+ let ws,heartbeat,seq=null,ready=false,ack=false,closed=false,sent=0,failed=0,deadline,handshake,replyChain=Promise.resolve(),lastBeat=0;
  const seen=new Map();
  await new Promise((resolve,reject)=>{
- function finish(err){if(closed)return;closed=true;clearInterval(heartbeat);clearTimeout(deadline);signal?.removeEventListener('abort',stop);try{ws?.close(1000)}catch{};replyChain.then(async()=>{try{await onOffline()}catch{};err?reject(Error(err)):resolve()});}
+ function finish(err){if(closed)return;closed=true;clearInterval(heartbeat);clearTimeout(deadline);clearTimeout(handshake);signal?.removeEventListener('abort',stop);try{ws?.close(1000)}catch{};replyChain.then(async()=>{try{await onOffline()}catch{};err?reject(Error(err)):resolve()});}
  function beat(){if(closed)return;if(lastBeat&&Date.now()-lastBeat>0&&!ack){finish('HEARTBEAT_TIMEOUT');return;}ack=false;lastBeat=Date.now();ws.send(JSON.stringify({op:1,d:seq}));}
  function stop(){finish(null)}
  if(signal?.aborted){finish(null);return;}signal?.addEventListener('abort',stop,{once:true});
- ws=new Socket(d.url);deadline=setTimeout(()=>finish(ready?null:'READY_TIMEOUT'),durationMs);
+ ws=new Socket(d.url);handshake=setTimeout(()=>finish('READY_TIMEOUT'),Math.min(30000,durationMs));deadline=setTimeout(()=>finish(ready?null:'READY_TIMEOUT'),durationMs);
  ws.addEventListener('error',()=>finish('SOCKET_ERROR'));
  ws.addEventListener('close',e=>{if(!closed)finish('SOCKET_CLOSE_'+e.code)});
  ws.addEventListener('message',e=>{try{
  if(closed)return;const p=JSON.parse(e.data);if(Number.isInteger(p.s))seq=p.s;
  if(p.op===10){const ms=Number(p.d?.heartbeat_interval);if(!Number.isFinite(ms)||ms<1000||ms>120000||heartbeat)return finish('INVALID_HELLO');ws.send(JSON.stringify({op:2,d:{token:auth,intents:1<<25,shard:[0,1]}}));heartbeat=setInterval(beat,ms);}
- else if(p.op===0&&p.t==='READY'){ready=true;log('Shopping bot READY; bounded reply test active');if(!lastBeat)beat();}
+ else if(p.op===0&&p.t==='READY'){ready=true;clearTimeout(handshake);log('Shopping bot READY');if(!lastBeat)beat();}
  else if(p.op===11){ack=true;if(ready)Promise.resolve().then(onHeartbeat).catch(()=>{});}
  else if(p.op===7||p.op===9)finish('GATEWAY_RECONNECT_'+p.op);
  else if(p.op===0&&p.t==='C2C_MESSAGE_CREATE'&&ready){

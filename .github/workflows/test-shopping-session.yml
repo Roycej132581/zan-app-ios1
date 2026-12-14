@@ -27,6 +27,7 @@ jobs:
       - run: node qq-shop/bot-runtime.test.mjs
       - run: node qq-shop/bot-monitor.test.mjs
       - name: Short live passive reply test (no payment, no card access)
+        if: github.event_name == 'workflow_dispatch'
         env:
           SHOP_QQ_BOT_SECRET: ${{ secrets.SHOP_QQ_BOT_SECRET }}
           SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}

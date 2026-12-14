@@ -3,12 +3,16 @@ import {run} from './bot-session.mjs';
 import {customerReply} from './bot-requests.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
+export function safeFailure(error){
+ const code=error?.message;
+ return typeof code==='string'&&/^(?:(?:TOKEN|DISCOVERY)_(?:TIMEOUT|DNS|REFUSED|RESET|UNREACHABLE|NETWORK|INVALID_RESPONSE|REJECTED|HTTP_[1-5][0-9]{2})|INVALID_GATEWAY|SOCKET_ERROR|SOCKET_CLOSE_[0-9]{1,4}|READY_TIMEOUT|HEARTBEAT_TIMEOUT|INVALID_HELLO|GATEWAY_RECONNECT_[79]|PROTOCOL_ERROR)$/.test(code)?code:'UNCLASSIFIED';
+}
 export async function supervise({signal,session=run,sleep=wait,log=console.log,config,maxCycles=Infinity}){
  let failures=0,cycles=0;
  while(!signal?.aborted&&cycles<maxCycles){cycles++;let success=false;try{
  const r=await session({...config,signal,durationMs:3300000,log});
  if(signal?.aborted)break;success=!!r.ready;if(success){failures=0;log('Gateway session completed; renewing official token');}
- }catch{if(signal?.aborted)break;log('Gateway session interrupted; reconnect scheduled');}
+ }catch(error){if(signal?.aborted)break;log('Gateway session interrupted: '+safeFailure(error)+'; reconnect scheduled');}
  if(signal?.aborted||cycles>=maxCycles)break;
  if(!success)failures=Math.min(failures+1,6);
  const delay=success?1000:Math.min(60000,1000*2**failures);
