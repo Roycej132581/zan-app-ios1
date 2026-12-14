@@ -5,6 +5,7 @@ import html from './admin.html';
 import storefront from './storefront.html';
 import startHtml from './shop-start.html';
 import {webRoute} from './web-shop.mjs';
+import {initReceipt,receiptClaim,receiptConfigured} from './receipt-claim.mjs';
 import {setup,listOrders,createOrder,confirmOrder,cancelOrder,getCard,markSent,inventoryCounts} from './orders.mjs';
 import {initRequests,status,submit,listRequests,archiveRequests,beginBuyerCancellation,saveBuyerContact,adminBuyerContact,review,claim,delivered} from './requests.mjs';
 import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './support.mjs';
@@ -18,7 +19,7 @@ const out=(d,status=200)=>Response.json(d,{status,headers});
 function validAuth(req,env){const a=Buffer.from(req.headers.get('Authorization')||''),b=Buffer.from('Bearer '+(env.SHOP_ADMIN_TOKEN||''));return a.length===b.length&&timingSafeEqual(a,b)}
 function seal(v,key){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',key,iv),body=Buffer.concat([c.update(v,'utf8'),c.final()]);return Buffer.concat([iv,c.getAuthTag(),body]).toString('base64')}
 export class Inventory extends DurableObject {
- constructor(ctx,env){super(ctx,env);this.ctx=ctx;this.env=env;this.pilotQueue=serialQueue();this.sql=ctx.storage.sql;this.sql.exec('CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY,sku TEXT NOT NULL,cipher TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,created INTEGER NOT NULL,order_id TEXT UNIQUE)');setup(this.sql);initRequests(this.sql);setupSupport(this.sql);initMonitor(this.sql);initPayment(this.sql);}
+ constructor(ctx,env){super(ctx,env);this.ctx=ctx;this.env=env;this.pilotQueue=serialQueue();this.sql=ctx.storage.sql;this.sql.exec('CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY,sku TEXT NOT NULL,cipher TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,created INTEGER NOT NULL,order_id TEXT UNIQUE)');setup(this.sql);initRequests(this.sql);setupSupport(this.sql);initMonitor(this.sql);initPayment(this.sql);initReceipt(this.sql);}
  stock(){return inventoryCounts(this.sql,catalog);}
  async fetch(req){const p=new URL(req.url).pathname;if(p==='/availability'&&req.method==='GET')return out({ok:true,items:this.stock().map(({id,name,cents,stock})=>({id,name,cents,available:stock>0}))});if(p==='/stock'&&req.method==='GET')return out({ok:true,items:this.stock()});if(p==='/orders'&&req.method==='GET')return out({ok:true,orders:listOrders(this.sql).map(o=>({...o,buyer_qq:adminBuyerContact(this.sql,{orderId:o.id},Buffer.from(this.env.SHOP_CARD_KEY||'','hex'))}))});
  if(p==='/overview'&&req.method==='GET')return out({ok:true,...overview(this.sql),deliveryEnabled:paymentConfiguration(this.env,this.sql).deliveryEnabled,paymentEnabled:paymentConfiguration(this.env,this.sql).accepting});
@@ -116,6 +117,12 @@ export class Inventory extends DurableObject {
  if(p==='/requests'&&req.method==='GET')return out({ok:true,items:this.ctx.storage.transactionSync(()=>{markExpiredPaymentRequests(this.sql);return listRequests(this.sql).map(x=>({...x,buyer_qq:adminBuyerContact(this.sql,{requestId:x.id},Buffer.from(this.env.SHOP_CARD_KEY||'','hex'))}));})});
  if(p==='/request-archive'&&req.method==='POST'){
  try{const raw=await req.text();if(raw.length>512)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);return out({ok:true,...this.ctx.storage.transactionSync(()=>archiveRequests(this.sql,d))});}catch(e){return out({error:['INVALID_INPUT','INVALID_STATUS'].includes(e.message)?e.message:'ARCHIVE_FAILED'},400);}
+ }
+ if(p==='/buyer-receipt-claim'&&req.method==='POST'){
+  if(!receiptConfigured(this.env)||!settlementEnabled(this.env)||this.env.SHOP_WEB_CLAIM_ENABLED!=='true')return out({error:'RECEIPT_UNAVAILABLE'},503);
+  try{const raw=await req.text();if(raw.length>1024)return out({error:'TOO_LARGE'},413);const d=JSON.parse(raw),key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
+   const result=await receiptClaim({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),key,client:clientFor(this.env),openid:d.openid,receipt:d.receipt});return out({ok:true,...result});
+  }catch(e){return out({error:['INVALID_INPUT','RECEIPT_NOT_READY','RECEIPT_RATE_LIMIT','RECEIPT_FIELD_UNAVAILABLE','RECEIPT_MISMATCH'].includes(e.message)?e.message:'RECEIPT_NOT_READY'},400);}
  }
  if(['/buyer-claim','/buyer-delivered'].includes(p)&&req.method==='POST'){
  if((this.env.SHOP_QQ_DELIVERY_ENABLED!=='true'||this.env.SHOP_PAYMENT_VERIFIED!=='true'))return out({error:'DELIVERY_DISABLED'},503);
