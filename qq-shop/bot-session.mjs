@@ -1,0 +1,32 @@
+import {shopReply} from './bot-menu.mjs';
+const api='https://api.bot.qq.com';
+export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=180000,log=console.log}){
+ if(!secret)throw Error('MISSING_SECRET');
+ if(!Number.isSafeInteger(durationMs)||durationMs<1000||durationMs>240000)throw Error('INVALID_DURATION');
+ const a=await fetcher(api+'/app/getAppAccessToken',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({appId:'1906469503',clientSecret:secret}),redirect:'error',signal:AbortSignal.timeout(12000)});
+ const t=await a.json();if(!a.ok||typeof t.access_token!=='string'||!t.access_token)throw Error('TOKEN_FAILED');
+ const auth='QQBot '+t.access_token;
+ const g=await fetcher(api+'/gateway/bot',{headers:{Authorization:auth},redirect:'error',signal:AbortSignal.timeout(12000)});
+ const d=await g.json();if(!g.ok||typeof d.url!=='string'||Number(d.shards||1)!==1)throw Error('GATEWAY_FAILED');
+ const u=new URL(d.url);if(u.protocol!=='wss:'||!/(^|\.)qq\.com$/.test(u.hostname)||u.username||u.password)throw Error('INVALID_GATEWAY');
+ let ws,heartbeat,seq=null,ready=false,ack=false,closed=false,sent=0,failed=0,deadline,replyChain=Promise.resolve(),lastBeat=0;
+ const seen=new Set();
+ await new Promise((resolve,reject)=>{
+ function finish(err){if(closed)return;closed=true;clearInterval(heartbeat);clearTimeout(deadline);try{ws?.close(1000)}catch{};replyChain.then(()=>err?reject(Error(err)):resolve());}
+ function beat(){if(closed)return;if(lastBeat&&Date.now()-lastBeat>0&&!ack){finish('HEARTBEAT_TIMEOUT');return;}ack=false;lastBeat=Date.now();ws.send(JSON.stringify({op:1,d:seq}));}
+ ws=new Socket(d.url);deadline=setTimeout(()=>finish(ready?null:'READY_TIMEOUT'),durationMs);
+ ws.addEventListener('error',()=>finish('SOCKET_ERROR'));
+ ws.addEventListener('close',e=>{if(!closed)finish('SOCKET_CLOSE_'+e.code)});
+ ws.addEventListener('message',e=>{try{
+ if(closed)return;const p=JSON.parse(e.data);if(Number.isInteger(p.s))seq=p.s;
+ if(p.op===10){const ms=Number(p.d?.heartbeat_interval);if(!Number.isFinite(ms)||ms<1000||ms>120000||heartbeat)return finish('INVALID_HELLO');ws.send(JSON.stringify({op:2,d:{token:auth,intents:1<<25,shard:[0,1]}}));heartbeat=setInterval(beat,ms);}
+ else if(p.op===0&&p.t==='READY'){ready=true;log('Shopping bot READY; bounded reply test active');if(!lastBeat)beat();}
+ else if(p.op===11){ack=true;}
+ else if(p.op===7||p.op===9)finish('GATEWAY_RECONNECT_'+p.op);
+ else if(p.op===0&&p.t==='C2C_MESSAGE_CREATE'&&ready){
+ const u=p.d?.author?.user_openid,id=p.d?.id;if(typeof u!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(u)||typeof id!=='string'||!id||id.length>512||seen.has(id)||seen.size>=100)return;
+ seen.add(id);replyChain=replyChain.then(async()=>{try{const r=await fetcher(api+'/v2/users/'+encodeURIComponent(u)+'/messages',{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify({msg_type:0,content:shopReply(p.d.content),msg_id:id,msg_seq:1}),redirect:'error',signal:AbortSignal.timeout(10000)});if(r.ok){sent++;log('Passive shopping menu reply accepted');}else{failed++;log('Passive reply HTTP '+r.status);}}catch{failed++;log('Passive reply transport failed');}});
+ }
+ }catch{finish('PROTOCOL_ERROR')}});
+ });return {ready,sent,failed};
+}

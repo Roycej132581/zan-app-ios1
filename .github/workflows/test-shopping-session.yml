@@ -1,0 +1,33 @@
+name: Test shopping bot passive reply session
+on:
+  push:
+    branches: [niuniu-qq-shop]
+    paths: ['qq-shop/bot-session.mjs','qq-shop/bot-session.test.mjs','.github/workflows/test-shopping-session.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: niuniu-shop-session
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node qq-shop/bot-session.test.mjs
+      - name: Short live passive reply test (no payment, no card access)
+        env:
+          SHOP_QQ_BOT_SECRET: ${{ secrets.SHOP_QQ_BOT_SECRET }}
+        run: |
+          node --input-type=module <<'JS'
+          import {run} from './qq-shop/bot-session.mjs';
+          const r=await run({secret:process.env.SHOP_QQ_BOT_SECRET,durationMs:150000});
+          console.log('Live session result:',JSON.stringify(r));
+          if(!r.ready||r.failed)process.exit(1);
+          JS
