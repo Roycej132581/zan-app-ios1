@@ -1,6 +1,6 @@
 import {shopReply} from './bot-menu.mjs';
 const api='https://api.bot.qq.com';
-export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=180000,log=console.log,reply=shopReply,signal}){
+export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=180000,log=console.log,reply=shopReply,signal,onHeartbeat=()=>{},onOffline=()=>{}}){
  if(!secret)throw Error('MISSING_SECRET');
  if(!Number.isSafeInteger(durationMs)||durationMs<1000||durationMs>3600000)throw Error('INVALID_DURATION');
  const a=await fetcher(api+'/app/getAppAccessToken',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({appId:'1906469503',clientSecret:secret}),redirect:'error',signal:AbortSignal.timeout(12000)});
@@ -12,7 +12,7 @@ export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=1800
  let ws,heartbeat,seq=null,ready=false,ack=false,closed=false,sent=0,failed=0,deadline,replyChain=Promise.resolve(),lastBeat=0;
  const seen=new Map();
  await new Promise((resolve,reject)=>{
- function finish(err){if(closed)return;closed=true;clearInterval(heartbeat);clearTimeout(deadline);signal?.removeEventListener('abort',stop);try{ws?.close(1000)}catch{};replyChain.then(()=>err?reject(Error(err)):resolve());}
+ function finish(err){if(closed)return;closed=true;clearInterval(heartbeat);clearTimeout(deadline);signal?.removeEventListener('abort',stop);try{ws?.close(1000)}catch{};replyChain.then(async()=>{try{await onOffline()}catch{};err?reject(Error(err)):resolve()});}
  function beat(){if(closed)return;if(lastBeat&&Date.now()-lastBeat>0&&!ack){finish('HEARTBEAT_TIMEOUT');return;}ack=false;lastBeat=Date.now();ws.send(JSON.stringify({op:1,d:seq}));}
  function stop(){finish(null)}
  if(signal?.aborted){finish(null);return;}signal?.addEventListener('abort',stop,{once:true});
@@ -23,7 +23,7 @@ export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=1800
  if(closed)return;const p=JSON.parse(e.data);if(Number.isInteger(p.s))seq=p.s;
  if(p.op===10){const ms=Number(p.d?.heartbeat_interval);if(!Number.isFinite(ms)||ms<1000||ms>120000||heartbeat)return finish('INVALID_HELLO');ws.send(JSON.stringify({op:2,d:{token:auth,intents:1<<25,shard:[0,1]}}));heartbeat=setInterval(beat,ms);}
  else if(p.op===0&&p.t==='READY'){ready=true;log('Shopping bot READY; bounded reply test active');if(!lastBeat)beat();}
- else if(p.op===11){ack=true;}
+ else if(p.op===11){ack=true;if(ready)Promise.resolve().then(onHeartbeat).catch(()=>{});}
  else if(p.op===7||p.op===9)finish('GATEWAY_RECONNECT_'+p.op);
  else if(p.op===0&&p.t==='C2C_MESSAGE_CREATE'&&ready){
  const u=p.d?.author?.user_openid,id=p.d?.id;if(typeof u!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(u)||typeof id!=='string'||!id||id.length>512 )return;
