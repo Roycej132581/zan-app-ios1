@@ -14,6 +14,7 @@ export function initPayment(db){
  db.exec('CREATE TABLE IF NOT EXISTS payment_reconcile_checks(order_id TEXT PRIMARY KEY,checked INTEGER NOT NULL)');
  db.exec("CREATE TABLE IF NOT EXISTS payment_controls(id INTEGER PRIMARY KEY CHECK(id=1),paused INTEGER NOT NULL)");
  db.exec("INSERT OR IGNORE INTO payment_controls(id,paused) VALUES(1,1)");
+ db.exec('CREATE TABLE IF NOT EXISTS payment_live_test(id INTEGER PRIMARY KEY CHECK(id=1),buyer_key TEXT NOT NULL,request_id TEXT NOT NULL,sku TEXT NOT NULL,cents INTEGER NOT NULL,expires INTEGER NOT NULL,order_id TEXT)');
 }
 export function paymentPaused(db){return one(db,'SELECT paused FROM payment_controls WHERE id=1')?.paused!==0}
 export function paymentConfiguration(env,db){
@@ -43,6 +44,33 @@ function buyerKey(openid,key){
  if(typeof openid!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(openid))fail('INVALID_BUYER');
  return createHmac('sha256',key).update('buyer:'+openid).digest('hex');
 }
+export function liveTestStatus(db,now=Date.now()){
+ const r=one(db,'SELECT request_id,sku,cents,expires,order_id FROM payment_live_test WHERE id=1');
+ if(!r)return null;
+ const o=r.order_id?one(db,'SELECT status FROM shop_orders WHERE id=?',r.order_id):null;
+ return {...r,active:!r.order_id&&r.expires>now,orderStatus:o?.status||null};
+}
+export function setLiveTest(db,catalog,data,now=Date.now()){
+ if(data?.checked!==true||!paymentPaused(db))fail('INVALID_STATUS');
+ const prior=one(db,'SELECT * FROM payment_live_test WHERE id=1');
+ if(data.action==='disarm'){
+  if(prior&&!prior.order_id)db.exec('DELETE FROM payment_live_test WHERE id=1');
+  return liveTestStatus(db,now);
+ }
+ if(data.action!=='arm'||typeof data.requestId!=='string'||!/^[a-f0-9-]{36}$/.test(data.requestId))fail('INVALID_INPUT');
+ if(prior&&(prior.order_id||prior.expires>now))fail('TEST_ALREADY_CONFIGURED');
+ const r=one(db,"SELECT r.buyer_key,r.id FROM qq_requests r JOIN shop_orders o ON o.id=r.order_id WHERE r.id=? AND o.status='cancelled'",data.requestId);
+ if(!r||active(db,r.buyer_key))fail('INVALID_STATUS');
+ const p=catalog.variants.find(x=>x.id==='qq-level-month'&&x.cents===500);if(!p)fail('PRICE_CHANGED');
+ db.exec('DELETE FROM payment_live_test WHERE id=1');
+ db.exec('INSERT INTO payment_live_test(id,buyer_key,request_id,sku,cents,expires) VALUES(1,?,?,?,?,?)',r.buyer_key,r.id,p.id,p.cents,now+10*60000);
+ return liveTestStatus(db,now);
+}
+function testPermit(db,data,key,now){
+ const r=one(db,'SELECT * FROM payment_live_test WHERE id=1');
+ if(!r||!paymentPaused(db)||r.expires<=now||r.buyer_key!==buyerKey(data.openid,key)||r.sku!==data.sku||r.cents!==data.cents)return null;
+ return r;
+}
 function reserve(db,catalog,{openid,sku,cents},key,now){
  const buyer=buyerKey(openid,key),product=catalog.variants.find(v=>v.id===sku);
  if(!product||!Number.isSafeInteger(cents)||cents!==product.cents)fail('PRICE_CHANGED');
@@ -66,7 +94,7 @@ export function clientFor(env,{diagnostic=false,pilot=false}={}){
  if(diagnostic&&(!env.SHOP_PAYMENT_PID||!env.SHOP_PAYMENT_PRIVATE_KEY||!env.SHOP_PAYMENT_PLATFORM_KEY))fail('NOT_CONFIGURED');
  return createPaymentClient({pid:env.SHOP_PAYMENT_PID,merchantPrivateKey:env.SHOP_PAYMENT_PRIVATE_KEY,platformPublicKey:env.SHOP_PAYMENT_PLATFORM_KEY,callbackUrl:'https://niuniu-qq-shop-admin.roycej132.workers.dev/pay/mengbai/'+(pilot?'pilot-notify':'notify'),enabled:true});
 }
-export function paymentService({db,transaction,catalog,key,client,enabled=false,accepting=()=>true,now=Date.now}){
+export function paymentService({db,transaction,catalog,key,client,enabled=false,accepting=()=>true,allowLiveTest=false,now=Date.now}){
  function gate(){if(!enabled)fail('PAYMENT_DISABLED');}
  function currentCheckout(p){
   if(['creating','review','pending'].includes(p.state)&&now()-p.created>=PAYMENT_WINDOW_MS)db.exec('INSERT OR IGNORE INTO payment_cancel_requests(order_id,requested) VALUES(?,?)',p.order_id,now());
@@ -75,7 +103,20 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
  }
  async function checkout(data){
   gate();
-  const {p,product,newOrder}=transaction(()=>{if(!accepting())fail('PAYMENT_PAUSED');return reserve(db,catalog,data,key,now);});
+  const {p,product,newOrder}=transaction(()=>{
+   if(accepting())return reserve(db,catalog,data,key,now);
+   const permit=allowLiveTest?testPermit(db,data,key,now()):null;
+   if(!permit)fail('PAYMENT_PAUSED');
+   if(permit.order_id){
+    const p=gatewayOrder(db,permit.order_id),product=catalog.variants.find(v=>v.id===data.sku&&v.cents===data.cents);
+    if(!p||!product||!['creating','review','pending'].includes(p.state))fail('PAYMENT_PAUSED');
+    return {p,product,newOrder:false};
+   }
+   const result=reserve(db,catalog,data,key,now);
+   if(!result.newOrder)fail('EXISTING_REQUEST');
+   db.exec('UPDATE payment_live_test SET order_id=? WHERE id=1 AND order_id IS NULL',result.p.order_id);
+   return result;
+  });
   if(!newOrder)return transaction(()=>currentCheckout(p));
   // Only the transaction winner can initiate the external order. Ambiguous failures never release inventory
   // or trigger a second creation. Operator must reconcile with the gateway before retry/cancel.

@@ -6,7 +6,7 @@ import {setup,listOrders,createOrder,confirmOrder,cancelOrder,getCard,markSent} 
 import {initRequests,status,submit,listRequests,archiveRequests,beginBuyerCancellation,saveBuyerContact,adminBuyerContact,review,claim,delivered} from './requests.mjs';
 import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './support.mjs';
 import {initMonitor,record,overview} from './monitor.mjs';
-import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,paymentService} from './payments.mjs';
+import {initPayment,gatewayOrder,paymentEnabled,settlementEnabled,paymentConfiguration,setPaymentPaused,listGatewayPayments,clientFor,paymentService,liveTestStatus,setLiveTest} from './payments.mjs';
 import {pilotStatus,pilotCreate,pilotQuery,pilotNotify,pilotScheduledCheck,pilotReleaseEvidence,releaseBlocker} from './payment-pilot.mjs';
 import {probeStatus,probeList,probeOwns,probeCreate,probeQuery,probeNotify,catalogReleaseEvidence} from './payment-probe.mjs';
 import {callbackParams,reconcileBatch,serialQueue,reconcileOwned,markExpiredPaymentRequests} from './payment-recovery.mjs';
@@ -76,12 +76,19 @@ export class Inventory extends DurableObject {
  const config=paymentConfiguration(this.env,this.sql),catalogEvidence=await catalogReleaseEvidence(this.ctx.storage,catalog);
  return out({ok:true,...config,accepting:config.accepting&&catalogEvidence.ready,catalogEvidence,releaseEvidence:pilotReleaseEvidence(await pilotStatus(this.ctx.storage))});
  }
+ if(p==='/payment-live-test'&&req.method==='GET')return out({ok:true,test:liveTestStatus(this.sql)});
+ if(p==='/payment-live-test'&&req.method==='POST'){
+ try{const raw=await req.text();if(raw.length>512)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw),cfg=paymentConfiguration(this.env,this.sql);
+ if(d.action==='arm'&&(!cfg.paused||!paymentEnabled(this.env)||!cfg.deliveryEnabled||!(await catalogReleaseEvidence(this.ctx.storage,catalog)).ready||!pilotReleaseEvidence(await pilotStatus(this.ctx.storage)).settlementEvidence||overview(this.sql).runtime.find(x=>x.mode==='production')?.state!=='heartbeat'))return out({error:'TEST_NOT_READY'},409);
+ return out({ok:true,test:this.ctx.storage.transactionSync(()=>setLiveTest(this.sql,catalog,d))});}catch(e){return out({error:['INVALID_INPUT','INVALID_STATUS','TEST_ALREADY_CONFIGURED','PRICE_CHANGED'].includes(e.message)?e.message:'TEST_FAILED'},400);}
+ }
  if(p==='/payment-orders'&&req.method==='GET')return out({ok:true,items:this.ctx.storage.transactionSync(()=>{markExpiredPaymentRequests(this.sql);return listGatewayPayments(this.sql).map(x=>({...x,buyer_qq:adminBuyerContact(this.sql,{orderId:x.order_id},Buffer.from(this.env.SHOP_CARD_KEY||'','hex'))}));})});
  if(p==='/payment-control'&&req.method==='POST'){
  try{const raw=await req.text();if(raw.length>256)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);if(d.paused===false){
  const evidence=pilotReleaseEvidence(await pilotStatus(this.ctx.storage));
  const config=paymentConfiguration(this.env,this.sql);
  const bot=overview(this.sql).runtime.find(x=>x.mode==='production');
+ const test=liveTestStatus(this.sql);if(test?.active||test?.order_id&&test.orderStatus==='pending')return out({error:'LIVE_TEST_IN_PROGRESS'},409);
  const error=releaseBlocker(evidence,config,bot,d)||(!(await catalogReleaseEvidence(this.ctx.storage,catalog)).ready?'CATALOG_VERIFICATION_REQUIRED':null);
  if(error)return out({error},409);
  }return out({ok:true,...this.ctx.storage.transactionSync(()=>setPaymentPaused(this.sql,this.env,d))});}catch{return out({error:'PAYMENT_CONTROL_REJECTED'},400);}
@@ -90,7 +97,7 @@ export class Inventory extends DurableObject {
  if(p==='/buyer-checkout'?!paymentEnabled(this.env):!settlementEnabled(this.env))return out({error:'PAYMENT_DISABLED'},503);
  try{
  const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
- const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),enabled:true,accepting:()=>paymentConfiguration(this.env,this.sql).accepting});
+ const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),enabled:true,accepting:()=>paymentConfiguration(this.env,this.sql).accepting,allowLiveTest:p==='/buyer-checkout'});
  if(p==='/payment-notify'){const query=new URL(req.url).search;if(query.length>8192)return out({error:'TOO_LARGE'},413);if(await probeOwns(this.ctx.storage,catalog,new URLSearchParams(query).get('out_trade_no'))){await this.pilotQueue(()=>probeNotify(this.ctx.storage,clientFor(this.env),query,catalog));}else await service.notify(query);return new Response('success',{headers:{...headers,'Content-Type':'text/plain'}});}
  const raw=await req.text();if(raw.length>4096)return out({error:'TOO_LARGE'},413);
  const data=JSON.parse(raw);if(p==='/buyer-checkout'&&!(await catalogReleaseEvidence(this.ctx.storage,catalog)).ready)return out({error:'PAYMENT_PAUSED'},400);return out({ok:true,...(p==='/payment-finalize-unpaid'?await service.finalizeUnpaid(data):p==='/payment-cancel-request'?await service.requestCancellation(data):p==='/payment-reconcile'?await service.reconcile(data.id):await service.checkout(data))});
@@ -188,7 +195,7 @@ export default {async scheduled(event,env,ctx){
  if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32)return out({error:'NOT_CONFIGURED'},503);
  const expected=Buffer.from('Bearer '+createHmac('sha256',env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-requests-v1').digest('hex'));const actual=Buffer.from(req.headers.get('Authorization')||'');if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return out({error:'UNAUTHORIZED'},401);
  const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch(new Request('https://internal'+(p==='/bot/request'?'/buyer-request':p==='/bot/cancel'?'/buyer-cancel':p==='/bot/contact'?'/buyer-contact':'/buyer-status'),{method:'POST',headers:{'Content-Type':'application/json'},body:req.body}));}
- if(!['/api/payment-probe','/api/payment-probe-create','/api/payment-probe-query','/api/payment-pilot','/api/payment-pilot-create','/api/payment-pilot-query','/api/payment-diagnostic','/api/payment-config','/api/payment-orders','/api/payment-control','/api/payment-reconcile','/api/payment-cancel-request','/api/payment-finalize-unpaid','/api/overview','/api/tickets','/api/ticket-answer','/api/requests','/api/request-archive','/api/request-review','/api/stock','/api/import','/api/orders','/api/order-create','/api/order-confirm','/api/order-cancel','/api/order-card','/api/order-sent'].includes(p))return out({error:'NOT_FOUND'},404);
+ if(!['/api/payment-probe','/api/payment-probe-create','/api/payment-probe-query','/api/payment-pilot','/api/payment-pilot-create','/api/payment-pilot-query','/api/payment-diagnostic','/api/payment-config','/api/payment-orders','/api/payment-control','/api/payment-live-test','/api/payment-reconcile','/api/payment-cancel-request','/api/payment-finalize-unpaid','/api/overview','/api/tickets','/api/ticket-answer','/api/requests','/api/request-archive','/api/request-review','/api/stock','/api/import','/api/orders','/api/order-create','/api/order-confirm','/api/order-cancel','/api/order-card','/api/order-sent'].includes(p))return out({error:'NOT_FOUND'},404);
  if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32||! /^[a-f0-9]{64}$/.test(env.SHOP_CARD_KEY||''))return out({error:'NOT_CONFIGURED'},503);
  if(!validAuth(req,env))return out({error:'UNAUTHORIZED'},401);
  const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch(new Request('https://internal'+p.slice(4),{method:req.method,headers:{'Content-Type':'application/json'},body:req.method==='POST'?req.body:undefined}));}};

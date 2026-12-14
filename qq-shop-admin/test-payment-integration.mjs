@@ -301,3 +301,26 @@ test('all four real catalog prices: signed simulated checkout, amount mismatch r
   assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,4);
  }finally{f.close()}
 });
+
+import {setLiveTest,liveTestStatus} from './src/payments.mjs';
+test('paused public checkout permits only designated buyer and one exact real test order',async()=>{
+ const f=fixture({lookupStatus:'0'});try{
+  const catalog={variants:[{id:'qq-level-month',name:'月卡',cents:500}]};
+  f.db.exec("UPDATE cards SET sku='qq-level-month'");
+  let t=Date.now();
+  const client={createOrder:async x=>({...x,tradeNo:'test-'+x.id,payUrl:'https://pay.336sc.cn/cashier/test-'+x.id}),lookupOrder:async x=>({...x,status:'0'})};
+  const make=accepting=>paymentService({db:f.db,transaction:f.transaction,catalog,key:f.key,client,enabled:true,accepting:()=>accepting,allowLiveTest:true,now:()=>t});
+  const data={openid:'my-test-buyer',sku:'qq-level-month',cents:500};
+  const old=await make(true).checkout(data);t+=PAYMENT_WINDOW_MS;
+  await make(false).finalizeUnpaid({id:old.id,checked:true,reason:'provider_closed'});
+  assert.equal(setLiveTest(f.db,catalog,{action:'arm',requestId:old.requestId,checked:true},t).active,true);
+  const service=make(false);
+  await assert.rejects(()=>service.checkout({...data,openid:'other-buyer'}),/PAYMENT_PAUSED/);
+  await assert.rejects(()=>service.checkout({...data,cents:1200}),/PAYMENT_PAUSED/);
+  const a=await service.checkout(data);assert.equal((await service.checkout(data)).id,a.id);
+  assert.equal(liveTestStatus(f.db,t).order_id,a.id);
+  assert.equal(f.db.exec("SELECT * FROM shop_orders WHERE status='pending'").toArray().length,1);
+  assert.throws(()=>setLiveTest(f.db,catalog,{action:'arm',requestId:old.requestId,checked:true},t),/TEST_ALREADY_CONFIGURED/);
+  t+=10*60000;await assert.rejects(()=>service.checkout(data),/PAYMENT_PAUSED/);
+ }finally{f.close()}
+});
