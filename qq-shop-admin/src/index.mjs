@@ -1,0 +1,25 @@
+import {DurableObject} from 'cloudflare:workers';
+import {createCipheriv,createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
+import catalog from './catalog.json';
+import html from './admin.html';
+const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
+const out=(d,status=200)=>Response.json(d,{status,headers});
+function validAuth(req,env){const a=Buffer.from(req.headers.get('Authorization')||''),b=Buffer.from('Bearer '+(env.SHOP_ADMIN_TOKEN||''));return a.length===b.length&&timingSafeEqual(a,b)}
+function seal(v,key){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',key,iv),body=Buffer.concat([c.update(v,'utf8'),c.final()]);return Buffer.concat([iv,c.getAuthTag(),body]).toString('base64')}
+export class Inventory extends DurableObject {
+ constructor(ctx,env){super(ctx,env);this.ctx=ctx;this.env=env;this.sql=ctx.storage.sql;this.sql.exec('CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY,sku TEXT NOT NULL,cipher TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,created INTEGER NOT NULL,order_id TEXT UNIQUE)');}
+ stock(){const counts=Object.fromEntries(this.sql.exec('SELECT sku, COUNT(*) AS n FROM cards WHERE order_id IS NULL GROUP BY sku').toArray().map(x=>[x.sku,x.n]));return catalog.variants.map(v=>({...v,stock:counts[v.id]||0}));}
+ async fetch(req){const p=new URL(req.url).pathname;if(p==='/stock'&&req.method==='GET')return out({ok:true,items:this.stock()});if(p!=='/import'||req.method!=='POST')return out({error:'NOT_FOUND'},404);
+ const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
+ try{const declared=Number(req.headers.get('Content-Length')||0);if(declared>1_100_000)return out({error:'TOO_LARGE'},413);const raw=await req.text();if(raw.length>1_100_000)return out({error:'TOO_LARGE'},413);const {sku,cards}=JSON.parse(raw);if(!catalog.variants.some(v=>v.id===sku)||!Array.isArray(cards)||!cards.length||cards.length>500||cards.some(v=>typeof v!=='string'||!v.trim()||v.length>2048||/[\r\n]/.test(v)))return out({error:'INVALID_INPUT'},400);
+ const rows=cards.map(v=>{v=v.trim();return [randomUUID(),sku,seal(v,key),createHmac('sha256',key).update(v).digest('hex'),Date.now()]});
+ let added=0;this.ctx.storage.transactionSync(()=>{for(const row of rows){added+=this.sql.exec('INSERT OR IGNORE INTO cards(id,sku,cipher,digest,created) VALUES(?,?,?,?,?)',...row).rowsWritten;}});
+ return out({ok:true,added,duplicates:rows.length-added,items:this.stock()});
+ }catch{return out({error:'IMPORT_FAILED'},400);}
+ }
+}
+export default {async fetch(req,env){const p=new URL(req.url).pathname;if(p==='/'&&req.method==='GET')return new Response(html,{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});if(p==='/health'&&req.method==='GET')return out({ok:true,configured:typeof env.SHOP_ADMIN_TOKEN==='string'&&env.SHOP_ADMIN_TOKEN.length>=32&&/^[a-f0-9]{64}$/.test(env.SHOP_CARD_KEY||''),mode:'inventory-only',appid:'1906469503'});
+ if(!['/api/stock','/api/import'].includes(p))return out({error:'NOT_FOUND'},404);
+ if(typeof env.SHOP_ADMIN_TOKEN!=='string'||env.SHOP_ADMIN_TOKEN.length<32||! /^[a-f0-9]{64}$/.test(env.SHOP_CARD_KEY||''))return out({error:'NOT_CONFIGURED'},503);
+ if(!validAuth(req,env))return out({error:'UNAUTHORIZED'},401);
+ const stub=env.INVENTORY.get(env.INVENTORY.idFromName('shop-1906469503'));return stub.fetch(new Request('https://internal'+p.slice(4),{method:req.method,headers:{'Content-Type':'application/json'},body:req.method==='POST'?req.body:undefined}));}};

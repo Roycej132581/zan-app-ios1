@@ -1,0 +1,67 @@
+name: Deploy independent Niuniu shop inventory admin
+on:
+  push:
+    branches: [niuniu-qq-shop]
+    paths: ['qq-shop-admin/**','.github/workflows/deploy-qq-shop-admin.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: niuniu-shop-admin
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: qq-shop-admin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check src/index.mjs
+      - name: Deploy inventory-only admin; no real payment or sales
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
+          SHOP_CARD_KEY: ${{ secrets.SHOP_CARD_KEY }}
+        run: |
+          set -euo pipefail
+          export CLOUDFLARE_API_TOKEN="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
+          export CLOUDFLARE_ACCOUNT_ID="$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
+          npx --yes wrangler@4 deploy --config wrangler.jsonc
+          if [ -n "$SHOP_ADMIN_TOKEN" ] && [ -n "$SHOP_CARD_KEY" ]; then
+            [[ "$SHOP_ADMIN_TOKEN" =~ ^[A-Za-z0-9_-]{32,128}$ ]]
+            [[ "$SHOP_CARD_KEY" =~ ^[a-f0-9]{64}$ ]]
+            # Never overwrite an existing card key: it would make inventory unreadable.
+            npx --yes wrangler@4 secret list --config wrangler.jsonc > /tmp/shop-secret-list.json
+            if ! jq -e 'any(.[]; .name=="SHOP_CARD_KEY")' /tmp/shop-secret-list.json >/dev/null; then
+              printf '%s' "$SHOP_CARD_KEY" | npx --yes wrangler@4 secret put SHOP_CARD_KEY --config wrangler.jsonc
+            fi
+            printf '%s' "$SHOP_ADMIN_TOKEN" | npx --yes wrangler@4 secret put SHOP_ADMIN_TOKEN --config wrangler.jsonc
+          fi
+          url=https://niuniu-qq-shop-admin.roycej132.workers.dev
+          for i in 1 2 3 4 5; do
+            if curl -fsS "$url/health" -o /tmp/shop-health.json && jq -e '.ok and .mode=="inventory-only"' /tmp/shop-health.json >/dev/null; then
+              if [ -n "$SHOP_ADMIN_TOKEN" ] && [ -n "$SHOP_CARD_KEY" ] && ! jq -e '.configured' /tmp/shop-health.json >/dev/null; then sleep 4; continue; fi
+              cat /tmp/shop-health.json
+              curl -fsS "$url/" -o /tmp/shop-page.html
+              grep -q '卡密库存' /tmp/shop-page.html
+              code=$(curl -sS -o /dev/null -w '%{http_code}' "$url/api/stock")
+              [[ "$code" == 401 || "$code" == 503 ]]
+              if jq -e '.configured' /tmp/shop-health.json >/dev/null && [ -n "$SHOP_ADMIN_TOKEN" ]; then
+                curl -fsS -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/stock" -o /tmp/shop-stock.json
+                jq -e '.ok and (.items|length==4)' /tmp/shop-stock.json >/dev/null
+                echo "Authenticated inventory read verified."
+              fi
+              echo "Admin page and unauthorized rejection verified."
+              exit 0
+            fi
+            sleep 4
+          done
+          exit 1
