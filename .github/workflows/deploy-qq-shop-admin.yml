@@ -101,8 +101,16 @@ jobs:
               node --input-type=module <<'JS'
           import {createHmac} from 'node:crypto';
           const token=createHmac('sha256',process.env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-requests-v1').digest('hex');
-          const r=await fetch('https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/checkout',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}',redirect:'error',signal:AbortSignal.timeout(10000)});
-          const d=await r.json();if(r.status!==503&&!(r.status===400&&d.error==='PAYMENT_PAUSED'))throw Error('Checkout gate unexpected status');
+          let passed=false;
+          for(let i=0;i<5;i++){
+            const r=await fetch('https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/checkout',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({openid:'deployment-check-no-customer',sku:'invalid-deployment-check-sku',cents:1}),redirect:'error',signal:AbortSignal.timeout(10000)});
+            const d=await r.json();const error=/^[A-Z_]{1,60}$/.test(d.error||'')?d.error:'UNKNOWN';
+            console.log('PAUSED_GATE_STATUS='+r.status+' '+error);
+            if(r.status===503&&error==='PAYMENT_DISABLED'||r.status===400&&error==='PAYMENT_PAUSED'){passed=true;break;}
+            if(r.ok)throw Error('Unexpected successful checkout');
+            await new Promise(resolve=>setTimeout(resolve,3000));
+          }
+          if(!passed)throw Error('Checkout gate unexpected status');
           JS
               sleep 5
               if curl -sS --max-time 20 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" -H 'Content-Type: application/json' --data '{"checked":true}' "$url/api/payment-diagnostic" -o "$tmp/diagnostic" && jq -e '.ok and .signed and .merchantMatched' "$tmp/diagnostic" >/dev/null; then
