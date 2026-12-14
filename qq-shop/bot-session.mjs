@@ -1,5 +1,7 @@
 import {shopReply} from './bot-menu.mjs';
 const api='https://api.bot.qq.com';
+// Documented QQ Open Platform authentication service; API permissions remain unchanged.
+const tokenUrl='https://bots.qq.com/app/getAppAccessToken';
 async function stageFetch(fetcher,stage,url,opts){
  let response;
  try{response=await fetcher(url,opts);}catch(e){
@@ -13,7 +15,7 @@ async function stageFetch(fetcher,stage,url,opts){
 export async function run({secret,fetcher=fetch,Socket=WebSocket,durationMs=180000,log=console.log,reply=shopReply,signal,onHeartbeat=()=>{},onOffline=()=>{}}){
  if(!secret)throw Error('MISSING_SECRET');
  if(!Number.isSafeInteger(durationMs)||durationMs<1000||durationMs>3600000)throw Error('INVALID_DURATION');
- const t=await stageFetch(fetcher,'TOKEN',api+'/app/getAppAccessToken',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({appId:'1906469503',clientSecret:secret}),redirect:'error',signal:AbortSignal.timeout(12000)});
+ const t=await stageFetch(fetcher,'TOKEN',tokenUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({appId:'1906469503',clientSecret:secret}),redirect:'error',signal:AbortSignal.timeout(12000)});
  if(typeof t.access_token!=='string'||!t.access_token)throw Error('TOKEN_REJECTED');
  log('QQ token accepted');
  const auth='QQBot '+t.access_token;
