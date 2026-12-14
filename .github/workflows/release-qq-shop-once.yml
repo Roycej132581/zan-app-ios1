@@ -1,0 +1,50 @@
+name: Authorized one-time official shop release
+on:
+  push:
+    branches: [niuniu-qq-shop]
+    paths: ['.github/workflows/release-qq-shop-once.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: niuniu-shop-admin
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Authorized one-time Niuniu shop release after verified deployment and live delivery'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check prior deployment, current live evidence and explicitly open checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const deploy=await fetch('https://api.github.com/repos/Roycej132581/zan-app-ios1/actions/runs/49278911504',{headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(15000)});
+          const run=await deploy.json();
+          if(!deploy.ok||run.head_sha!=='8b81b9a397da1887cbdf2282944e6b153114a28f'||run.status!=='completed'||run.conclusion!=='success')throw Error('DEPLOYMENT_NOT_VERIFIED');
+          console.log('PREVIOUS_DEPLOYMENT_VERIFIED');
+          const base='https://niuniu-qq-shop-admin.roycej132.workers.dev/api/';
+          async function call(path,body){
+            const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+process.env.SHOP_ADMIN_TOKEN,'Content-Type':'application/json','Cache-Control':'no-cache'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(60000)});
+            const d=await r.json();
+            if(!r.ok||!d.ok)throw Error(path+'_HTTP_'+r.status+'_'+(/^[A-Z_]{1,60}$/.test(d.error||'')?d.error:'UNKNOWN'));
+            return d;
+          }
+          const c=await call('payment-config'),stock=(await call('stock')).items,overview=await call('overview'),test=(await call('payment-live-test')).test;
+          const checks={paused:c.paused===true&&c.accepting===false,configured:c.configured===true&&c.verified===true&&c.deploymentEnabled===true&&c.deliveryEnabled===true,catalog:c.catalogEvidence?.ready===true&&c.catalogEvidence?.total===4&&c.catalogEvidence?.verified===4,liveDelivery:c.liveDeliveryEvidence?.ready===true&&test?.orderStatus==='delivered'&&!test.active,settlement:c.releaseEvidence?.settlementEvidence===true,bot:overview.runtime?.some(x=>x.mode==='production'&&x.state==='heartbeat')===true,stock:Array.isArray(stock)&&stock.length===4&&stock.every(x=>Number.isSafeInteger(x.stock)&&x.stock>0&&x.anomaly===0&&x.total===x.stock+x.reserved+x.paid+x.delivered)&&stock.reduce((n,x)=>n+x.delivered,0)>=1};
+          console.log('RELEASE_CHECKS='+JSON.stringify(checks));
+          if(Object.values(checks).some(x=>x!==true))throw Error('RELEASE_CHECKS_FAILED');
+          const d=await call('payment-diagnostic',{checked:true,compareQuery:true});
+          if(!d.signed||!d.merchantMatched||!d.queryComparison?.both?.verified||!d.queryComparison?.both?.paid||!d.queryComparison?.merchantOnly?.verified||!d.queryComparison?.merchantOnly?.paid)throw Error('PAYMENT_PROVIDER_NOT_VERIFIED');
+          console.log('PAYMENT_PROVIDER_VERIFIED');
+          const current=await call('payment-config');
+          if(!current.paused||current.accepting||!current.catalogEvidence?.ready||!current.liveDeliveryEvidence?.ready)throw Error('RELEASE_STATE_CHANGED');
+          const result=await call('payment-control',{paused:false,checked:true,acceptPollingFallback:true,acceptManualClosure:true});
+          if(result.paused!==false||result.accepting!==true)throw Error('RELEASE_NOT_CONFIRMED');
+          const verified=await call('payment-config');
+          console.log('OFFICIAL_RELEASE='+JSON.stringify({paused:verified.paused,accepting:verified.accepting,deliveryEnabled:verified.deliveryEnabled,catalogEvidence:verified.catalogEvidence,liveDeliveryEvidence:verified.liveDeliveryEvidence,callbackVerified:verified.releaseEvidence?.callback,manualClosureRequired:true}));
+          if(verified.paused||!verified.accepting||!verified.deliveryEnabled)throw Error('RELEASE_READBACK_FAILED');
+          console.log('PUBLIC_CHECKOUT_ENABLED_NO_NEW_ORDERS_OR_CHARGES');
+          JS
