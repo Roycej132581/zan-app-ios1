@@ -1,0 +1,34 @@
+name: Inspect recent live checkout without changing orders
+on:
+  push:
+    branches: [niuniu-qq-shop]
+    paths: ['.github/workflows/inspect-live-checkout.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read current configuration and recent payment states
+        env:
+          SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const base='https://niuniu-qq-shop-admin.roycej132.workers.dev';
+          async function get(p){
+            const r=await fetch(base+'/api/'+p,{headers:{Authorization:'Bearer '+process.env.SHOP_ADMIN_TOKEN,'Cache-Control':'no-cache'},redirect:'error',signal:AbortSignal.timeout(15000)});
+            const d=await r.json();
+            if(!r.ok||!d.ok)throw Error(p+'_HTTP_'+r.status);
+            return d;
+          }
+          const c=await get('payment-config');
+          console.log('ACCEPTING='+c.accepting+' PAUSED='+c.paused+' DELIVERY='+c.deliveryEnabled);
+          const d=await get('payment-orders');
+          const rows=d.orders||d.items||[];
+          console.log('PAYMENT_ORDER_COUNT='+rows.length);
+          for(const row of rows.slice(0,5)){
+            console.log(JSON.stringify({cents:row.cents,state:row.state,orderStatus:row.order_status,hasTradeNo:!!row.trade_no,created:row.created,paid:!!row.paid_at}));
+          }
+          console.log('NO_ORDERS_CREATED_OR_MODIFIED');
+          JS
