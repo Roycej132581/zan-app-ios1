@@ -5,7 +5,7 @@ for(const [label,path,env,method,body,expected] of [
  ['request','/bot/status','SHOP_BOT_REQUEST_TOKEN','POST',{openid:'niuniu-release-readiness-probe-v1'},200],
  ['monitor','/bot/runtime-report','SHOP_BOT_MONITOR_TOKEN','POST',{mode:'invalid-probe',state:'invalid-probe'},400],
  ['delivery','/bot/claim','SHOP_BOT_DELIVERY_TOKEN','POST',{},503],
- ['support','/bot/support-mine','SHOP_BOT_SUPPORT_TOKEN','POST',{openid:'niuniu-release-readiness-probe-v1'},200]
+ ['support','/bot/support-status','SHOP_BOT_SUPPORT_TOKEN','POST',{openid:'niuniu-release-readiness-probe-v1'},200]
 ]){
  try{
  const token=process.env[env];
