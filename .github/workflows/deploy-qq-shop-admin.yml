@@ -44,7 +44,9 @@ jobs:
           curl -fsS --max-time 15 "$url/health" -o "$tmp/health"
           jq -e '.ok and .configured and .mode=="manual-orders"' "$tmp/health" >/dev/null
           curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/overview" -o "$tmp/overview"
-          jq -e '.ok and (.paymentEnabled==false) and (.deliveryEnabled==false)' "$tmp/overview" >/dev/null
+          jq -e '.ok and (.paymentEnabled==false)' "$tmp/overview" >/dev/null || { echo PAUSE_NEW_PAYMENTS_BEFORE_DEPLOY; exit 1; }
+          curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/payment-config" -o "$tmp/before-config"
+          jq -e '.ok and .paused and (.accepting==false)' "$tmp/before-config" >/dev/null
           # Never rotate credentials or touch real inventory. Prepared RSA keys may exist, but live flags must not.
           npx --yes wrangler@4 secret list --config wrangler.jsonc > "$tmp/secret-names"
           jq -e 'any(.[]; .name=="SHOP_ADMIN_TOKEN") and any(.[]; .name=="SHOP_CARD_KEY") and (any(.[]; .name=="SHOP_PAYMENT_ENABLED" or .name=="SHOP_PAYMENT_VERIFIED" or .name=="SHOP_QQ_DELIVERY_ENABLED")|not)' "$tmp/secret-names" >/dev/null
@@ -69,7 +71,7 @@ jobs:
           for i in 1 2 3 4 5; do
             if curl -fsS --max-time 15 "$url/health" -o "$tmp/health" && jq -e '.ok and .configured' "$tmp/health" >/dev/null && curl -fsS --max-time 15 "$url/" -o "$tmp/page" && grep -q '牛牛购物管理 V1.6' "$tmp/page" && grep -q 'id="pilotCreate"' "$tmp/page"; then
               curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/payment-config" -o "$tmp/config"
-              jq -e '.ok and (.accepting==false) and (.verified==false) and (.paused==true) and (.deliveryEnabled==false)' "$tmp/config" >/dev/null
+              jq -e --slurpfile before "$tmp/before-config" '.ok and (.accepting==false) and .paused and (.verified==$before[0].verified) and (.deliveryEnabled==$before[0].deliveryEnabled) and (.deploymentEnabled==$before[0].deploymentEnabled)' "$tmp/config" >/dev/null
               for endpoint in stock orders requests payment-orders payment-pilot; do
                 ready=false
                 for attempt in 1 2 3 4 5; do
@@ -88,7 +90,8 @@ jobs:
                 [[ "$ready" == true ]]
               done
               [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url/api/payment-config")" == 401 ]]
-              [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url/pay/mengbai/notify")" == 503 ]]
+              if jq -e '.verified==true' "$tmp/config" >/dev/null; then expected=400; else expected=503; fi
+              [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url/pay/mengbai/notify")" == "$expected" ]]
               [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data '{}' "$url/api/payment-pilot-create")" == 401 ]]
               [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url/pay/mengbai/pilot-notify")" == 400 ]]
               [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data '' "$url/pay/mengbai/pilot-notify")" == 400 ]]
@@ -99,7 +102,7 @@ jobs:
           import {createHmac} from 'node:crypto';
           const token=createHmac('sha256',process.env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-requests-v1').digest('hex');
           const r=await fetch('https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/checkout',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}',redirect:'error',signal:AbortSignal.timeout(10000)});
-          if(r.status!==503)throw Error('Checkout gate unexpected status');
+          const d=await r.json();if(r.status!==503&&!(r.status===400&&d.error==='PAYMENT_PAUSED'))throw Error('Checkout gate unexpected status');
           JS
               sleep 5
               if curl -sS --max-time 20 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" -H 'Content-Type: application/json' --data '{"checked":true}' "$url/api/payment-diagnostic" -o "$tmp/diagnostic" && jq -e '.ok and .signed and .merchantMatched' "$tmp/diagnostic" >/dev/null; then
@@ -108,7 +111,7 @@ jobs:
                 echo PAYMENT_RSA_READ_ONLY_NOT_VERIFIED
                 jq -r '.error // "UNKNOWN"' "$tmp/diagnostic" 2>/dev/null || true
               fi
-              echo 'V1.6 deployed with existing secrets intact; read-only smoke checks and disabled payment gates passed.'
+              echo 'V1.6 deployed with existing secrets intact; read-only smoke checks and paused checkout passed; existing enablement flags preserved.'
               exit 0
             fi
             sleep 4

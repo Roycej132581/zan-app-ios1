@@ -7,6 +7,7 @@ const one=(db,q,...v)=>db.exec(q,...v).toArray()[0];
 const fail=code=>{throw Error(code)};
 export function initPayment(db){
  db.exec("CREATE TABLE IF NOT EXISTS gateway_payments(order_id TEXT PRIMARY KEY,request_id TEXT NOT NULL UNIQUE,trade_no TEXT UNIQUE,cents INTEGER NOT NULL,state TEXT NOT NULL,pay_url TEXT,created INTEGER NOT NULL,paid_at INTEGER)");
+ db.exec('CREATE TABLE IF NOT EXISTS payment_cancel_requests(order_id TEXT PRIMARY KEY,requested INTEGER NOT NULL)');
  db.exec('CREATE TABLE IF NOT EXISTS payment_reconcile_checks(order_id TEXT PRIMARY KEY,checked INTEGER NOT NULL)');
  db.exec("CREATE TABLE IF NOT EXISTS payment_controls(id INTEGER PRIMARY KEY CHECK(id=1),paused INTEGER NOT NULL)");
  db.exec("INSERT OR IGNORE INTO payment_controls(id,paused) VALUES(1,1)");
@@ -24,7 +25,7 @@ export function setPaymentPaused(db,env,data){
  return paymentConfiguration(env,db);
 }
 export function listGatewayPayments(db){
- return db.exec("SELECT g.order_id,g.request_id,g.trade_no,g.cents,g.state,g.created,g.paid_at,o.sku,o.status AS order_status FROM gateway_payments g JOIN shop_orders o ON o.id=g.order_id ORDER BY g.created DESC LIMIT 100").toArray();
+ return db.exec("SELECT g.order_id,g.request_id,g.trade_no,g.cents,g.state,g.created,g.paid_at,o.sku,o.status AS order_status,c.requested AS cancel_requested FROM gateway_payments g JOIN shop_orders o ON o.id=g.order_id LEFT JOIN payment_cancel_requests c ON c.order_id=g.order_id ORDER BY g.created DESC LIMIT 100").toArray();
 }
 export function gatewayOrder(db,id){return one(db,'SELECT * FROM gateway_payments WHERE order_id=?',id)}
 const active=(db,buyer)=>one(db,"SELECT r.id,r.sku,r.method,r.order_id,o.status FROM qq_requests r LEFT JOIN shop_orders o ON o.id=r.order_id WHERE r.buyer_key=? AND (r.state='requested' OR (r.state='accepted' AND o.status='pending')) ORDER BY r.created DESC LIMIT 1",buyer);
@@ -60,7 +61,7 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
  async function checkout(data){
   gate();
   const {p,product,newOrder}=transaction(()=>{if(!accepting())fail('PAYMENT_PAUSED');return reserve(db,catalog,data,key,now);});
-  if(!newOrder)return checkoutView(p);
+  if(!newOrder){if(one(db,'SELECT order_id FROM payment_cancel_requests WHERE order_id=?',p.order_id))return {...checkoutView({...p,pay_url:null}),state:'review'};return checkoutView(p);}
   // Only the transaction winner can initiate the external order. Ambiguous failures never release inventory
   // or trigger a second creation. Operator must reconcile with the gateway before retry/cancel.
   try{
@@ -116,5 +117,18 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
    return {id,state:current.state,orderStatus:'pending'};
   });
  }
- return {checkout,notify,reconcile};
+ async function requestCancellation(data){
+  gate();
+  if(data?.checked!==true||typeof data.id!=='string'||!/^[a-f0-9-]{36}$/.test(data.id))fail('INVALID_INPUT');
+  transaction(()=>{
+   const p=gatewayOrder(db,data.id);
+   if(!p||!['creating','review','pending'].includes(p.state))fail('INVALID_STATUS');
+   db.exec('INSERT OR IGNORE INTO payment_cancel_requests(order_id,requested) VALUES(?,?)',data.id,now());
+  });
+  // Until the provider documents and verifies closure, retain the original order and card.
+  try{await reconcile(data.id)}catch{}
+  const p=gatewayOrder(db,data.id);
+  return {id:data.id,state:p.state,cancelRequested:true,closed:false,inventoryReleased:false};
+ }
+ return {checkout,notify,reconcile,requestCancellation};
 }

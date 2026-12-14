@@ -104,3 +104,18 @@ test('buyer status recovery checks only owned pending orders, throttles repeat, 
  assert.equal(f.calls(),2);
  }finally{f.close()}
 });
+
+test('online cancellation request retains stock and prevents a new payment link; a late paid result is still settled',async()=>{
+ const f=fixture({lookupStatus:'0'});try{
+ const a=await f.svc.checkout(input);
+ const result=await f.svc.requestCancellation({id:a.id,checked:true});
+ assert.equal(result.closed,false);assert.equal(result.inventoryReleased,false);
+ assert.equal((await f.svc.checkout(input)).payUrl,undefined);
+ assert.equal(f.calls(),1);
+ assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
+ assert.ok(listGatewayPayments(f.db)[0].cancel_requested);
+ await f.svc.notify(query(a));
+ assert.equal(gatewayOrder(f.db,a.id).state,'paid');
+ await assert.rejects(()=>f.svc.requestCancellation({id:a.id,checked:true}),/INVALID_STATUS/);
+ }finally{f.close()}
+});
