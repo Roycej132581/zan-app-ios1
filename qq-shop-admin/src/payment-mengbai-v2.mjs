@@ -94,7 +94,7 @@ export function rejectionReason(d){
  if(/(?:金额).{0,16}(?:限制|过低|过高|不支持|错误)|(?:invalid|minimum|maximum)\s+amount/i.test(msg))return 'PAYMENT_REJECTED_AMOUNT';
  return 'PAYMENT_REJECTED';
 }
-export function createPaymentClient({pid,merchantPrivateKey,platformPublicKey,callbackUrl,enabled=false,fetcher=fetch,now=Date.now}={}){
+export function createPaymentClient({pid,merchantPrivateKey,platformPublicKey,callbackUrl,enabled=false,fetcher=fetch,now=Date.now,upstreamTradeField}={}){
  const merchant=textField(pid,128);if(!/^[A-Za-z0-9_-]+$/.test(merchant))fail('INVALID_PID');
  const callback=notifyUrl(callbackUrl);
  // Validate local key material at configuration time; never return or log keys.
@@ -135,7 +135,12 @@ export function createPaymentClient({pid,merchantPrivateKey,platformPublicKey,ca
   const tradeNo=orderId(d.trade_no);
   matchOrder(d,{...expected,tradeNo:expected.tradeNo||tradeNo},merchant);
   if(!['0','1'].includes(String(d.status)))fail('INVALID_PAYMENT_STATUS');
-  return {id:expected.id,tradeNo,cents:expected.cents,status:String(d.status)};
+  const result={id:expected.id,tradeNo,cents:expected.cents,status:String(d.status)};
+  // Only trust a top-level string included in the verified RSA response; never infer from the aggregate trade_no.
+  if(['api_trade_no','channel_trade_no','alipay_trade_no'].includes(upstreamTradeField)&&String(d.status)==='1'){
+   const v=d[upstreamTradeField];if(typeof v==='string'&&/^[0-9]{16,64}$/.test(v)&&v!==tradeNo&&v!==expected.id)result.alipayTradeNo=v;
+  }
+  return result;
  }
  async function queryPaid(expected){
   if(!expected.tradeNo)fail('INVALID_ORDER_ID');
