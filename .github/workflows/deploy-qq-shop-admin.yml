@@ -67,3 +67,5 @@ jobs:
             sleep 4
           done
           exit 1
+
+# Reapply newly saved administrator configuration and verify authenticated access.
