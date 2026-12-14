@@ -4,14 +4,35 @@ const sign=(p,e)=>createHmac('sha256',Buffer.from(e.SHOP_WEB_INVITE_KEY,'hex')).
 export const enabled=e=>keyOK(e)&&e.SHOP_WEB_CHECKOUT_ENABLED==='true'&&e.SHOP_PAYMENT_ENABLED==='true'&&e.SHOP_PAYMENT_VERIFIED==='true'&&e.SHOP_QQ_DELIVERY_ENABLED==='true';
 export function issueInvite(e,now=Date.now()){if(!enabled(e))throw Error('WEB_DISABLED');const p=randomBytes(32).toString('hex')+'.'+now;return p+'.'+sign(p,e)}
 export function verifyInvite(t,e,now=Date.now()){if(!keyOK(e)||typeof t!=='string'||! /^[a-f0-9]{64}\.[0-9]{13}\.[a-f0-9]{64}$/.test(t))return null;const [id,ts,sig]=t.split('.');if(!timingSafeEqual(Buffer.from(sig,'hex'),Buffer.from(sign(id+'.'+ts,e),'hex')))return null;const age=now-Number(ts);if(age<0||age>30*86400000)return null;return {openid:'web_'+id,canBuy:age<=15*60000}}
+export const publicEnabled=e=>enabled(e)&&e.SHOP_WEB_PUBLIC_ENABLED==='true'&&typeof e.SHOP_TURNSTILE_SITE_KEY==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(e.SHOP_TURNSTILE_SITE_KEY)&&typeof e.SHOP_TURNSTILE_SECRET==='string'&&e.SHOP_TURNSTILE_SECRET.length>0;
+export async function publicInvite(challenge,e,hostname,{fetcher=fetch,now=Date.now()}={}){
+ if(!publicEnabled(e))throw Error('WEB_DISABLED');
+ if(typeof challenge!=='string'||!challenge||challenge.length>2048)throw Error('INVALID_CHALLENGE');
+ const r=await fetcher('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:e.SHOP_TURNSTILE_SECRET,response:challenge}),redirect:'error',signal:AbortSignal.timeout(8000)});
+ const d=await r.json();if(!r.ok||d.success!==true||d.hostname!==hostname||d.action!=='shop_start')throw Error('INVALID_CHALLENGE');
+ // Stable buyer ID even if the same challenge is concurrently redeemed at different edges.
+ const id=createHmac('sha256',Buffer.from(e.SHOP_WEB_INVITE_KEY,'hex')).update('web-public-v1:'+challenge).digest('hex'),p=id+'.'+now;
+ return p+'.'+sign(p,e);
+}
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v);
-export async function webRoute(req,e,{stub,html,headers={},adminAuthorized=false,now=Date.now()}){
+export async function webRoute(req,e,{stub,html,headers={},adminAuthorized=false,now=Date.now(),startHtml='',fetcher=fetch}){
  const url=new URL(req.url),p=url.pathname,h={...headers,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'};
  const out=(d,status=200)=>Response.json(d,{status,headers:h});
+ if(p==='/shop/start'&&req.method==='GET'){
+ if(!publicEnabled(e))return new Response('自助购买暂未开放，请联系商家。',{status:503,headers:{...h,'Content-Type':'text/plain; charset=utf-8'}});
+ return new Response(startHtml.replace('TURNSTILE_SITE_KEY',e.SHOP_TURNSTILE_SITE_KEY),{headers:{...h,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline' https://challenges.cloudflare.com; style-src 'unsafe-inline'; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"}});
+ }
  if(p==='/shop'&&req.method==='GET')return new Response(html,{headers:{...h,'Content-Type':'text/html; charset=utf-8'}});
- if(p==='/shop/api/catalog'&&req.method==='GET'){try{const r=await stub.fetch('https://internal/availability'),d=await r.json();if(!r.ok||!d.ok||!Array.isArray(d.items))throw Error();return out({ok:true,items:d.items.map(({id,name,cents,available})=>({id,name,cents,available:available===true})),pilot:enabled(e)})}catch{return out({error:'CATALOG_UNAVAILABLE'},503)}}
+ if(p==='/shop/api/catalog'&&req.method==='GET'){try{const r=await stub.fetch('https://internal/availability'),d=await r.json();if(!r.ok||!d.ok||!Array.isArray(d.items))throw Error();return out({ok:true,items:d.items.map(({id,name,cents,available})=>({id,name,cents,available:available===true})),pilot:enabled(e),public:publicEnabled(e)})}catch{return out({error:'CATALOG_UNAVAILABLE'},503)}}
  if(req.method!=='POST')return out({error:'NOT_FOUND'},404);
  if(req.headers.get('Origin')!==url.origin)return out({error:'INVALID_ORIGIN'},403);
+ if(p==='/shop/api/start'){
+ if(!publicEnabled(e))return out({error:'WEB_DISABLED'},503);
+ try{if(!/^application\/json(?:;|$)/i.test(req.headers.get('Content-Type')||''))return out({error:'INVALID_INPUT'},400);
+ const raw=await req.text();if(raw.length>4096)return out({error:'INVALID_INPUT'},400);const d=JSON.parse(raw);
+ const token=await publicInvite(d.challenge,e,url.hostname,{fetcher,now});return out({ok:true,token});
+ }catch{return out({error:'INVALID_CHALLENGE'},400)}
+ }
  if(p==='/api/web-invite'){if(!adminAuthorized||typeof e.SHOP_ADMIN_TOKEN!=='string'||e.SHOP_ADMIN_TOKEN.length<32)return out({error:'UNAUTHORIZED'},401);if(!enabled(e))return out({error:'WEB_DISABLED'},503);return out({ok:true,link:url.origin+'/shop#invite='+issueInvite(e,now)})}
  const paths={'/shop/api/checkout':'/web-checkout','/shop/api/status':'/buyer-status','/shop/api/cancel':'/buyer-cancel','/shop/api/claim':'/buyer-claim','/shop/api/delivered':'/buyer-delivered'};
  if(!Object.hasOwn(paths,p))return out({error:'NOT_FOUND'},404);
