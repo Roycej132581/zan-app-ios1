@@ -1,0 +1,9 @@
+{
+  "name": "niuniu-qq-mini-login",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-12-07",
+  "workers_dev": true,
+  "vars": {
+    "QQ_APPID": "1906591222"
+  }
+}

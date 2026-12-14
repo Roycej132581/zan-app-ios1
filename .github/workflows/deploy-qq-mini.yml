@@ -1,0 +1,68 @@
+name: Deploy independent QQ mini program login backend
+on:
+  push:
+    branches: [niuniu-qq-mini]
+    paths:
+      - 'qq-mini-backend/**'
+      - '.github/workflows/deploy-qq-mini.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: niuniu-qq-mini-login
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test login backend
+        working-directory: qq-mini-backend
+        run: node test.mjs
+      - name: Deploy independent Worker and verify health
+        working-directory: qq-mini-backend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          QQ_APP_SECRET: ${{ secrets.QQ_APP_SECRET }}
+        run: |
+          set -euo pipefail
+          export CLOUDFLARE_API_TOKEN="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
+          export CLOUDFLARE_ACCOUNT_ID="$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
+          [[ "$CLOUDFLARE_API_TOKEN" =~ ^[A-Za-z0-9_-]{20,256}$ ]]
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-fA-F0-9]{32}$ ]]
+          echo "::add-mask::$CLOUDFLARE_API_TOKEN"
+          echo "::add-mask::$CLOUDFLARE_ACCOUNT_ID"
+          npx --yes wrangler@4 deploy --config wrangler.jsonc | tee /tmp/mini-deploy.log
+          if [ -n "$QQ_APP_SECRET" ]; then
+            secret="$(printf '%s' "$QQ_APP_SECRET" | tr -d '[:space:]')"
+            [[ "$secret" =~ ^[A-Za-z0-9_-]{16,128}$ ]]
+            echo "::add-mask::$secret"
+            npx --yes wrangler@4 secret list --config wrangler.jsonc > /tmp/mini-secret-list.json
+            if ! jq -e 'any(.[]; .name == "SESSION_SECRET")' /tmp/mini-secret-list.json >/dev/null; then
+              signing="$(openssl rand -hex 32)"
+              echo "::add-mask::$signing"
+              printf '%s' "$signing" | npx --yes wrangler@4 secret put SESSION_SECRET --config wrangler.jsonc
+            fi
+            printf '%s' "$secret" | npx --yes wrangler@4 secret put QQ_APP_SECRET --config wrangler.jsonc
+          else
+            echo "QQ AppSecret not configured; login remains disabled."
+          fi
+          URL=$(grep -Eo 'https://niuniu-qq-mini-login\.[a-zA-Z0-9.-]+\.workers\.dev' /tmp/mini-deploy.log | head -1)
+          test -n "$URL"
+          for n in 1 2 3 4 5; do
+            if curl -fsS "$URL/health" -o /tmp/mini-health.json && jq -e '.ok == true' /tmp/mini-health.json >/dev/null; then
+              if [ -n "$QQ_APP_SECRET" ] && ! jq -e '.configured == true' /tmp/mini-health.json >/dev/null; then sleep 3; continue; fi
+              echo "Verified backend: $URL"
+              cat /tmp/mini-health.json
+              exit 0
+            fi
+            sleep 3
+          done
+          exit 1
