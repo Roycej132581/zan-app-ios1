@@ -50,9 +50,10 @@ async function webKey(pem,kind){
  return key;
 }
 export async function signFieldsWeb(fields,pem){
- const key=await webKey(pem,'private');
- const sig=await globalThis.crypto.subtle.sign(rsaAlgorithm,key,new TextEncoder().encode(canonical(fields)));
- return Buffer.from(sig).toString('base64');
+ let data;try{data=new TextEncoder().encode(canonical(fields));}catch{fail('PAYMENT_CANONICAL_FAILED')}
+ let key;try{key=await webKey(pem,'private');}catch{fail('PAYMENT_RSA_IMPORT_FAILED')}
+ let sig;try{sig=await globalThis.crypto.subtle.sign('RSASSA-PKCS1-v1_5',key,data);}catch{fail('PAYMENT_RSA_OPERATION_FAILED')}
+ try{return Buffer.from(sig).toString('base64')}catch{fail('PAYMENT_SIGNATURE_ENCODING_FAILED')}
 }
 export async function verifyFieldsWeb(fields,pem){
  try{
@@ -92,7 +93,7 @@ export function createPaymentClient({pid,merchantPrivateKey,platformPublicKey,ca
  async function call(path,fields){
   if(!enabled)fail('PAYMENT_DISABLED');
   const payload={...fields,pid:merchant,timestamp:String(Math.floor(now()/1000)),sign_type:'RSA'};
-  try{payload.sign=await signFieldsWeb(payload,merchantPrivateKey)}catch{fail('PAYMENT_SIGN_FAILED')}
+  try{payload.sign=await signFieldsWeb(payload,merchantPrivateKey)}catch(e){if(['PAYMENT_CANONICAL_FAILED','PAYMENT_RSA_IMPORT_FAILED','PAYMENT_RSA_OPERATION_FAILED','PAYMENT_SIGNATURE_ENCODING_FAILED'].includes(e.message))throw e;fail('PAYMENT_SIGN_FAILED')}
   // Form encoding is a provisional transport choice; verify with provider before enabling.
   let r;try{r=await fetcher(origin+path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(payload).toString(),redirect:'error',signal:AbortSignal.timeout(10000)})}catch{fail('PAYMENT_NETWORK_FAILED')}
   if(!r.ok)fail('PAYMENT_HTTP_ERROR');

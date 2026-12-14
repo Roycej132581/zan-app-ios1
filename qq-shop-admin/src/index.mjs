@@ -20,7 +20,7 @@ export class Inventory extends DurableObject {
  try{
  const raw=await req.text();if(raw.length>128||JSON.parse(raw).checked!==true)return out({error:'INVALID_INPUT'},400);
  return out({ok:true,...await clientFor(this.env,{diagnostic:true}).merchantCheck()});
- }catch(e){const allowed=['NOT_CONFIGURED','PAYMENT_HTTP_ERROR','INVALID_RESPONSE_SIGNATURE','PAYMENT_REJECTED','MERCHANT_MISMATCH','MERCHANT_KEY_INVALID','PLATFORM_KEY_INVALID','PAYMENT_SIGN_FAILED','PAYMENT_NETWORK_FAILED','PAYMENT_RESPONSE_FORMAT'];return out({error:allowed.includes(e.message)?e.message:'PAYMENT_DIAGNOSTIC_FAILED'},400);}
+ }catch(e){const allowed=['NOT_CONFIGURED','PAYMENT_HTTP_ERROR','INVALID_RESPONSE_SIGNATURE','PAYMENT_REJECTED','MERCHANT_MISMATCH','MERCHANT_KEY_INVALID','PLATFORM_KEY_INVALID','PAYMENT_SIGN_FAILED','PAYMENT_CANONICAL_FAILED','PAYMENT_RSA_IMPORT_FAILED','PAYMENT_RSA_OPERATION_FAILED','PAYMENT_SIGNATURE_ENCODING_FAILED','PAYMENT_NETWORK_FAILED','PAYMENT_RESPONSE_FORMAT'];return out({error:allowed.includes(e.message)?e.message:'PAYMENT_DIAGNOSTIC_FAILED'},400);}
  }
  if(p==='/payment-config'&&req.method==='GET')return out({ok:true,...paymentConfiguration(this.env,this.sql)});
  if(p==='/payment-orders'&&req.method==='GET')return out({ok:true,items:listGatewayPayments(this.sql)});

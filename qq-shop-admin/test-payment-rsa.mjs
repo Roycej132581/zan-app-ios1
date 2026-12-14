@@ -98,3 +98,8 @@ test('Web Crypto RSA interoperates with Node signatures without accepting tamper
  assert.equal(await verifyFieldsWeb({...fields,sign:signature,money:'0.01'},merchant.publicKey),false);
  assert.equal(await verifyFieldsWeb({...fields,sign:signature},platform.publicKey),false);
 });
+
+test('diagnostic separates canonical and key import errors and does not leak private input',async()=>{
+ await assert.rejects(()=>signFieldsWeb({name:'bad&name'},merchant.privateKey),{message:'PAYMENT_CANONICAL_FAILED'});
+ await assert.rejects(()=>signFieldsWeb({pid},'not-a-key'),{message:'PAYMENT_RSA_IMPORT_FAILED'});
+});
