@@ -315,6 +315,7 @@ test('paused public checkout permits only designated buyer and one exact real te
   await make(false).finalizeUnpaid({id:old.id,checked:true,reason:'provider_closed'});
   assert.equal(setLiveTest(f.db,catalog,{action:'arm',requestId:old.requestId,checked:true},t).active,true);
   const service=make(false);
+  await assert.rejects(()=>service.checkout({}),/PAYMENT_PAUSED/);
   await assert.rejects(()=>service.checkout({...data,openid:'other-buyer'}),/PAYMENT_PAUSED/);
   await assert.rejects(()=>service.checkout({...data,cents:1200}),/PAYMENT_PAUSED/);
   const a=await service.checkout(data);assert.equal((await service.checkout(data)).id,a.id);

@@ -75,7 +75,8 @@ export function setLiveTest(db,catalog,data,now=Date.now()){
 }
 function testPermit(db,data,key,now){
  const r=one(db,'SELECT * FROM payment_live_test WHERE id=1');
- if(!r||!paymentPaused(db)||r.expires<=now||r.buyer_key!==buyerKey(data.openid,key)||r.sku!==data.sku||r.cents!==data.cents)return null;
+ if(!r||!paymentPaused(db)||r.expires<=now||typeof data?.openid!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(data.openid)||r.sku!==data.sku||r.cents!==data.cents||r.buyer_key!==buyerKey(data.openid,key))return null;
+ if(r.order_id&&!['creating','review','pending'].includes(gatewayOrder(db,r.order_id)?.state))return null;
  return r;
 }
 function reserve(db,catalog,{openid,sku,cents},key,now){
