@@ -3,16 +3,42 @@ import {run} from './bot-session.mjs';
 import {customerReply} from './bot-requests.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
+import {lookup} from 'node:dns/promises';
 export function safeFailure(error){
  const code=error?.message;
  return typeof code==='string'&&/^(?:(?:TOKEN|DISCOVERY)_(?:TIMEOUT|DNS|REFUSED|RESET|UNREACHABLE|NETWORK|INVALID_RESPONSE|REJECTED|HTTP_[1-5][0-9]{2})|INVALID_GATEWAY|SOCKET_ERROR|SOCKET_CLOSE_[0-9]{1,4}|READY_TIMEOUT|HEARTBEAT_TIMEOUT|INVALID_HELLO|GATEWAY_RECONNECT_[79]|PROTOCOL_ERROR)$/.test(code)?code:'UNCLASSIFIED';
 }
-export async function supervise({signal,session=run,sleep=wait,log=console.log,config,maxCycles=Infinity}){
- let failures=0,cycles=0;
+// One bounded, credential-free diagnostic per process. No response bodies, IPs or secrets logged.
+export async function networkCheck({resolve=lookup,fetcher=fetch,log=console.log}={}){
+ const targets=[
+ ['QQ_API','https://api.bot.qq.com/app/getAppAccessToken'],
+ ['QQ_AUTH','https://bots.qq.com/app/getAppAccessToken'],
+ ['SHOP_ADMIN','https://niuniu-qq-shop-admin.roycej132.workers.dev/health']
+ ];
+ await Promise.all(targets.map(async ([name,url])=>{
+ let timer;
+ try{
+ await Promise.race([resolve(new URL(url).hostname),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('TIMEOUT')),5000)})]);
+ log('Network diagnostic '+name+' DNS_OK');
+ }catch(e){log('Network diagnostic '+name+' DNS_'+(e?.message==='TIMEOUT'?'TIMEOUT':'FAILED'));}
+ finally{clearTimeout(timer)}
+ try{
+ const r=await fetcher(url,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(15000)});
+ log('Network diagnostic '+name+' HTTPS_HTTP_'+r.status);
+ try{await r.body?.cancel()}catch{}
+ }catch(e){
+ const c=e?.cause?.code;
+ const result=e?.name==='TimeoutError'||c==='UND_ERR_CONNECT_TIMEOUT'?'TIMEOUT':c==='ENOTFOUND'||c==='EAI_AGAIN'?'DNS':c==='ECONNREFUSED'?'REFUSED':c==='ECONNRESET'?'RESET':c==='ENETUNREACH'||c==='EHOSTUNREACH'?'UNREACHABLE':typeof c==='string'&&/^(ERR_TLS_|CERT_|UNABLE_TO_VERIFY_|SELF_SIGNED_)/.test(c)?'TLS':'NETWORK';
+ log('Network diagnostic '+name+' HTTPS_'+result);
+ }
+ }));
+}
+export async function supervise({signal,session=run,sleep=wait,log=console.log,config,maxCycles=Infinity,diagnose=networkCheck}){
+ let failures=0,cycles=0,checked=false;
  while(!signal?.aborted&&cycles<maxCycles){cycles++;let success=false;try{
  const r=await session({...config,signal,durationMs:3300000,log});
  if(signal?.aborted)break;success=!!r.ready;if(success){failures=0;log('Gateway session completed; renewing official token');}
- }catch(error){if(signal?.aborted)break;log('Gateway session interrupted: '+safeFailure(error)+'; reconnect scheduled');}
+ }catch(error){if(signal?.aborted)break;const code=safeFailure(error);log('Gateway session interrupted: '+code+'; reconnect scheduled');if(!checked&&/^(TOKEN|DISCOVERY)_(TIMEOUT|DNS|REFUSED|RESET|UNREACHABLE|NETWORK)$/.test(code)){checked=true;try{await diagnose({log})}catch{log('Network diagnostic unavailable')}}}
  if(signal?.aborted||cycles>=maxCycles)break;
  if(!success)failures=Math.min(failures+1,6);
  const delay=success?1000:Math.min(60000,1000*2**failures);

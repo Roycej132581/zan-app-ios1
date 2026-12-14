@@ -2,7 +2,7 @@ name: Test shopping bot passive reply session
 on:
   push:
     branches: [niuniu-qq-shop]
-    paths: ['qq-shop/bot-support.mjs','qq-shop/bot-support.test.mjs','qq-shop/bot-requests.mjs','qq-shop/bot-session.mjs','qq-shop/bot-session.test.mjs','.github/workflows/test-shopping-session.yml']
+    paths: ['qq-shop/bot-runtime.mjs','qq-shop/bot-runtime.test.mjs','qq-shop/bot-support.mjs','qq-shop/bot-support.test.mjs','qq-shop/bot-requests.mjs','qq-shop/bot-session.mjs','qq-shop/bot-session.test.mjs','.github/workflows/test-shopping-session.yml']
   workflow_dispatch:
 permissions:
   contents: read
