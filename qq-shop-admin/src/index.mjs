@@ -31,7 +31,7 @@ export class Inventory extends DurableObject {
  if(p.startsWith('/photo/')&&req.method==='GET'){
   const id=p.slice(7);if(!catalog.variants.some(x=>x.id===id))return out({},404);
   const img=this.sql.exec('SELECT image FROM web_products WHERE id=?',id).toArray()[0]?.image;
-  return img?new Response(Buffer.from(img,'base64'),{headers:{...headers,'Content-Type':'image/jpeg'}}):out({},404);
+  return img?new Response(Buffer.from(img,'base64'),{headers:{...headers,'Content-Type':img.startsWith('UklGR')?'image/webp':'image/jpeg'}}):out({},404);
  }
  if(p==='/availability'&&req.method==='GET')return out({ok:true,items:inventoryCounts(this.sql,catalog).map(({id,name,cents,stock,description,hasImage,revision})=>({id,name,cents,description,hasImage,revision,available:stock>0}))});
  if(p==='/stock'&&req.method==='GET')return out({ok:true,items:this.stock()});if(p==='/orders'&&req.method==='GET')return out({ok:true,orders:listOrders(this.sql).map(o=>({...o,buyer_qq:adminBuyerContact(this.sql,{orderId:o.id},Buffer.from(this.env.SHOP_CARD_KEY||'','hex'))}))});

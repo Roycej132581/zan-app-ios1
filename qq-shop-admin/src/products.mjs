@@ -11,6 +11,12 @@ export function products(db,base,drafts=false,all=false){
  }
  return {...base,variants:[...map.values()]};
 }
+function validImage(image){
+ if(typeof image!=='string'||image.length>260000||!/^[A-Za-z0-9+/]+={0,2}$/.test(image))return false;
+ const b=Buffer.from(image,'base64');
+ if(image.startsWith('/9j/')&&b.subarray(-2).toString('hex')==='ffd9')return true;
+ return b.length>=30&&b.toString('ascii',0,4)==='RIFF'&&b.readUInt32LE(4)===b.length-8&&b.toString('ascii',8,16)==='WEBPVP8 '&&b.subarray(23,26).toString('hex')==='9d012a';
+}
 export async function saveProduct(storage,base,d){
  const db=storage.sql;
  const bad=()=>{throw Error('INVALID_PRODUCT')};
@@ -18,7 +24,7 @@ export async function saveProduct(storage,base,d){
  const id=d.id||'item-'+randomUUID();
  if(typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(id))bad();
  const image=d.image;
- if(image!==undefined&&(typeof image!=='string'||image.length>260000||!/^\/9j\/[A-Za-z0-9+/]+=*$/.test(image)||Buffer.from(image,'base64').subarray(-2).toString('hex')!=='ffd9'))bad();
+ if(image!==undefined&&!validImage(image))bad();
  const v={id,name:d.name.trim(),cents:d.cents,description:d.description.trim()};
  const verified=(await catalogReleaseEvidence(storage,{variants:[v]})).ready;
  return storage.transactionSync(()=>{
