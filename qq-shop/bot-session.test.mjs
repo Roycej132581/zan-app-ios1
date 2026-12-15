@@ -31,3 +31,12 @@ process.env.SHOP_WEB_URL='https://qq.qqniu.cn';
 const publicEntry=await groupMenuReply('购买',{token:'fake',fetcher:publicFetch});
 assert.ok(publicEntry.includes('https://qq.qqniu.cn'));
 assert.doesNotMatch(publicEntry,/私聊|cashier|test-card/);
+for (const message of ['购买','商品','套餐','价格','库存','菜单','<@!123> 购买','我的订单']) {
+ const reply=await groupMenuReply(message,{mentioned:true,token:'fake',fetcher:publicFetch});
+ assert.match(reply,/^https:\/\/qq\.qqniu\.cn\/$/m);
+ assert.match(reply,/复制上方网址到手机浏览器打开/);
+ assert.match(reply,/iPhone 请使用 Safari/);
+ assert.match(reply,/请勿在群/);
+ assert.doesNotMatch(reply,/私聊|cashier|test-card/);
+}
+assert.match(publicEntry,/¥5.00/);
