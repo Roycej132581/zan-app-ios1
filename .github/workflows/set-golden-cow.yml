@@ -1,0 +1,57 @@
+name: Apply original golden cow cover once
+on:
+  push:
+    branches: [niuniu-qq-shop]
+    paths: ['.github/workflows/set-golden-cow.yml']
+permissions:
+  contents: read
+concurrency:
+  group: niuniu-shop-admin
+  cancel-in-progress: false
+jobs:
+  covers:
+    if: github.event.head_commit.message == 'Set current product covers to the supplied golden cow' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Update active products and compare public image bytes
+        env:
+          ADMIN: ${{ secrets.SHOP_ADMIN_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          import assert from 'node:assert/strict';
+          const bytes=readFileSync('shop-media/golden-cow.webp');
+          const digest=b=>createHash('sha256').update(b).digest('hex');
+          const expected='be07809fedad8d7d32f60a3a6ef7001de46792b9d7a874aa0693e8e32942664b';
+          assert.equal(digest(bytes),expected);
+          const opts={redirect:'error',signal:AbortSignal.timeout(90000)};
+          async function admin(body){
+            const r=await fetch('https://niuniu-qq-shop-admin.roycej132.workers.dev/api/products',{...opts,method:body?'POST':'GET',headers:{Authorization:'Bearer '+process.env.ADMIN,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+            if(!r.ok)throw Error('ADMIN_HTTP_'+r.status);
+            const d=await r.json();assert.ok(d.ok);return d
+          }
+          const base='https://qq.qqniu.cn/';
+          const list=async()=>{const r=await fetch(base+'items',opts);assert.ok(r.ok);return (await r.json()).items};
+          const current=await list(),all=(await admin()).items;
+          const rows=current.map(x=>all.find(y=>y.id===x.id));
+          assert.ok(rows.length>0&&rows.every(x=>x&&!x.pending));
+          console.log('CURRENT_PRODUCTS',rows.length);
+          for(const {id,name,cents,description='',revision} of rows){
+            const r=await admin({id,name,cents,description,revision,image:bytes.toString('base64')});
+            assert.ok(!r.pending&&r.id===id)
+          }
+          const after=await list();
+          for(const x of current){
+            const y=after.find(y=>y.id===x.id);
+            assert.ok(y?.hasImage&&x.name===y.name&&x.cents===y.cents&&(x.description||'')===(y.description||''));
+            const r=await fetch(base+'photo/'+encodeURIComponent(x.id),opts);
+            assert.ok(r.ok&&r.headers.get('content-type')==='image/webp');
+            assert.equal(digest(Buffer.from(await r.arrayBuffer())),expected);
+            console.log('ORIGINAL_MATCH',x.id);
+          }
+          JS
