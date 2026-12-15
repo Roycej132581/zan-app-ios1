@@ -6,7 +6,11 @@
     "nodejs_compat"
   ],
   "workers_dev": true,
-  "triggers": {"crons":["* * * * *"]},
+  "triggers": {
+    "crons": [
+      "* * * * *"
+    ]
+  },
   "rules": [
     {
       "type": "Text",
@@ -30,6 +34,20 @@
       "new_sqlite_classes": [
         "Inventory"
       ]
+    }
+  ],
+  "vars": {
+    "SHOP_WEB_ENABLED": "true",
+    "SHOP_WEB_CHECKOUT": "true"
+  },
+  "ratelimits": [
+    {
+      "name": "SHOP_WEB_LIMIT",
+      "namespace_id": "19064695",
+      "simple": {
+        "limit": 5,
+        "period": 60
+      }
     }
   ]
 }

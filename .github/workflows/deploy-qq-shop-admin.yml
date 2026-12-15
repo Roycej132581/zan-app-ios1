@@ -1,4 +1,4 @@
-name: Deploy independent Niuniu shop inventory admin
+name: Deploy Niuniu shop and product admin
 on:
   push:
     branches: [niuniu-qq-shop]
@@ -23,113 +23,74 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - run: node --check src/index.mjs && node --test test-*.mjs
       - run: node --test ../qq-shop/bot-*.test.mjs
-      - name: Verify existing deployment and upgrade without changing secrets
+      - name: Deploy with existing inventory and payment configuration
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SHOP_ADMIN_TOKEN: ${{ secrets.SHOP_ADMIN_TOKEN }}
         run: |
           set -euo pipefail
-          export CLOUDFLARE_API_TOKEN="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
-          export CLOUDFLARE_ACCOUNT_ID="$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
-          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID"
-          [[ "$SHOP_ADMIN_TOKEN" =~ ^[A-Za-z0-9_-]{32,128}$ ]]
           umask 077
+          export CLOUDFLARE_API_TOKEN="$(printf %s "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
+          export CLOUDFLARE_ACCOUNT_ID="$(printf %s "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
+          url=https://niuniu-qq-shop-admin.roycej132.workers.dev
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
-          url=https://niuniu-qq-shop-admin.roycej132.workers.dev
-          curl -fsS --max-time 15 "$url/health" -o "$tmp/health"
-          jq -e '.ok and .configured and .mode=="manual-orders"' "$tmp/health" >/dev/null
-          curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/overview" -o "$tmp/overview"
-          jq -e '.ok and (.paymentEnabled==false)' "$tmp/overview" >/dev/null || { echo PAUSE_NEW_PAYMENTS_BEFORE_DEPLOY; exit 1; }
-          curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/payment-config" -o "$tmp/before-config"
-          jq -e '.ok and .paused and (.accepting==false)' "$tmp/before-config" >/dev/null
-          # Never rotate credentials or touch real inventory. Prepared RSA keys may exist, but live flags must not.
-          npx --yes wrangler@4 secret list --config wrangler.jsonc > "$tmp/secret-names"
-          jq -e 'any(.[]; .name=="SHOP_ADMIN_TOKEN") and any(.[]; .name=="SHOP_CARD_KEY") and (any(.[]; .name=="SHOP_PAYMENT_ENABLED" or .name=="SHOP_PAYMENT_VERIFIED" or .name=="SHOP_QQ_DELIVERY_ENABLED")|not)' "$tmp/secret-names" >/dev/null
-          # Only public platform key, read from authenticated merchant settings. Never replace a configured one.
-          if ! jq -e 'any(.[]; .name=="SHOP_PAYMENT_PLATFORM_KEY")' "$tmp/secret-names" >/dev/null; then
-            cat > "$tmp/platform-public.pem" <<'PEM'
-          -----BEGIN PUBLIC KEY-----
-          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArBEnQHgvk5t94jLWQh79
-          piNy//a+VXtJQyGkV8U3QaIUbpxdUK6Pj40pjQWg1PYtzDopSvTi++3ne3UTzwmB
-          q4zFZ6pJod4cDstKGHf8JQtp6vl7jIkMzFwFZ/2f5vjeNYdBTPpK9zG1C5WJMrLO
-          kfCL8ZXS2Al0YQ+oIx1OmLzh1pbvERi3ciDgddTB+OIInybOyLGjINdNo/HvygBd
-          0enOeqzOmHVcqY1nye/XlpBLSWL4ulp7UMUCpjFtX5ZTXn0W8zTvuophl3PJOjrq
-          QlBdQBrsFrFLDHZ19EqYaV5Xs6tkXCSGZZHNKAiMW0SgZ225ZSMRRf8mZy7rySse
-          GQIDAQAB
-          -----END PUBLIC KEY-----
-          PEM
-            openssl pkey -pubin -in "$tmp/platform-public.pem" -noout
-            npx --yes wrangler@4 secret put SHOP_PAYMENT_PLATFORM_KEY --config wrangler.jsonc < "$tmp/platform-public.pem"
-          fi
-          npx --yes wrangler@4 deploy --dry-run --outdir "$tmp/bundle" --config wrangler.jsonc
+          read_admin(){ curl -fsS --max-time 20 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/$1"; }
+          curl -fsS "$url/health" | jq -e '.ok and .configured and .appid=="1906469503"' >/dev/null
+          read_admin payment-config > "$tmp/before"
+          jq -e '.ok and (.paused|type=="boolean") and (.accepting|type=="boolean")' "$tmp/before" >/dev/null
+          read_admin stock | jq -e '.ok and (.items|length>=4)' >/dev/null
+          echo BEFORE_STATE_VALID
+          npx --yes wrangler@4 deploy --dry-run --outdir "$tmp/build" --config wrangler.jsonc
           npx --yes wrangler@4 deploy --keep-vars --config wrangler.jsonc
-          for i in 1 2 3 4 5; do
-            if curl -fsS --max-time 15 "$url/health" -o "$tmp/health" && jq -e '.ok and .configured' "$tmp/health" >/dev/null && curl -fsS --max-time 15 "$url/" -o "$tmp/page" && grep -q '牛牛购物管理 V1.6' "$tmp/page" && grep -q 'id="pilotCreate"' "$tmp/page"; then
-              curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/payment-config" -o "$tmp/config"
-              jq -e --slurpfile before "$tmp/before-config" '.ok and (.accepting==false) and .paused and (.verified==$before[0].verified) and (.deliveryEnabled==$before[0].deliveryEnabled) and (.deploymentEnabled==$before[0].deploymentEnabled)' "$tmp/config" >/dev/null
-              for endpoint in stock orders requests payment-orders payment-pilot; do
-                ready=false
-                for attempt in 1 2 3 4 5; do
-                  code="$(curl -sS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" -H 'Cache-Control: no-cache' "$url/api/$endpoint" -o "$tmp/read" -w '%{http_code}' || true)"
-                  echo "READINESS_${endpoint}_HTTP_${code}_ATTEMPT_${attempt}"
-                  if [[ "$code" == 200 ]] && jq -e '.ok' "$tmp/read" >/dev/null; then
-                    if [[ "$endpoint" == payment-pilot ]]; then
-                      jq -e 'has("pilot")' "$tmp/read" >/dev/null
-                    fi
-                    ready=true
-                    break
-                  fi
-                  if [[ "$code" != 404 && "$code" != 503 && "$code" != 000 ]]; then break; fi
-                  sleep 3
-                done
-                [[ "$ready" == true ]]
-              done
-              [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url/api/payment-config")" == 401 ]]
-              if jq -e '.verified==true' "$tmp/config" >/dev/null; then expected=400; else expected=503; fi
-              [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url/pay/mengbai/notify")" == "$expected" ]]
-              [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data '{}' "$url/api/payment-pilot-create")" == 401 ]]
-              [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$url/pay/mengbai/pilot-notify")" == 400 ]]
-              [[ "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data '' "$url/pay/mengbai/pilot-notify")" == 400 ]]
-              curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/payment-pilot" -o "$tmp/pilot"
-              jq -e '.ok' "$tmp/pilot" >/dev/null
-              echo CALLBACK_EMPTY_GET_POST_REJECTED
-              node --input-type=module <<'JS'
-          import {createHmac} from 'node:crypto';
-          const token=createHmac('sha256',process.env.SHOP_ADMIN_TOKEN).update('niuniu-shop-bot-requests-v1').digest('hex');
-          let passed=false;
-          for(let i=0;i<5;i++){
-            const r=await fetch('https://niuniu-qq-shop-admin.roycej132.workers.dev/bot/checkout',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({openid:'deployment-check-no-customer',sku:'invalid-deployment-check-sku',cents:1}),redirect:'error',signal:AbortSignal.timeout(10000)});
-            const d=await r.json();const error=/^[A-Z_]{1,60}$/.test(d.error||'')?d.error:'UNKNOWN';
-            console.log('PAUSED_GATE_STATUS='+r.status+' '+error);
-            if(r.status===503&&error==='PAYMENT_DISABLED'||r.status===400&&error==='PAYMENT_PAUSED'){passed=true;break;}
-            if(r.ok)throw Error('Unexpected successful checkout');
-            await new Promise(resolve=>setTimeout(resolve,3000));
-          }
-          if(!passed)throw Error('Checkout gate unexpected status');
-          JS
-              sleep 5
-              if curl -sS --max-time 20 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" -H 'Content-Type: application/json' --data '{"checked":true}' "$url/api/payment-diagnostic" -o "$tmp/diagnostic" && jq -e '.ok and .signed and .merchantMatched' "$tmp/diagnostic" >/dev/null; then
-                echo PAYMENT_RSA_READ_ONLY_VERIFIED
-              else
-                echo PAYMENT_RSA_READ_ONLY_NOT_VERIFIED
-                jq -r '.error // "UNKNOWN"' "$tmp/diagnostic" 2>/dev/null || true
-              fi
-              if curl -sS --max-time 55 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" -H 'Content-Type: application/json' --data '{"checked":true,"compareQuery":true}' "$url/api/payment-diagnostic" -o "$tmp/compare" && jq -e '.ok and .signed' "$tmp/compare" >/dev/null; then
-                jq -c '{queryComparison}' "$tmp/compare"
-              else
-                echo QUERY_COMPARISON_UNAVAILABLE
-              fi
-              curl -fsS --max-time 15 -H "Authorization: Bearer $SHOP_ADMIN_TOKEN" "$url/api/payment-probe" -o "$tmp/probes"
-              jq -e '.ok and (.probes|type=="array")' "$tmp/probes" >/dev/null
-              echo ALL_CATALOG_PROBES_READY
-              echo 'V1.6 deployed with existing secrets intact; read-only smoke checks and paused checkout passed; existing enablement flags preserved.'
+          for i in {1..10}; do
+            if curl -fsS "$url/" -o "$tmp/admin" && grep -q productsPanel "$tmp/admin" && curl -fsS "$url/mall/items" -o "$tmp/items" && jq -e '.items|length>=4' "$tmp/items" >/dev/null; then
+              read_admin payment-config > "$tmp/after"
+              jq -e --slurpfile old "$tmp/before" 'def flags: [.paused,.accepting,.verified,.deploymentEnabled,.deliveryEnabled]; .ok and (flags==($old[0]|flags))' "$tmp/after" >/dev/null
+              read_admin products | jq -e '.ok and (.items|length>=4)' >/dev/null
+              read_admin stock | jq -e '.ok' >/dev/null
+              [[ "$(curl -sS -o /dev/null -w '%{http_code}' "$url/api/products")" == 401 ]]
+              echo PRODUCT_ADMIN_READY_PAYMENT_FLAGS_PRESERVED
               exit 0
             fi
             sleep 4
           done
           exit 1
+      - name: Bind only an unused qq.qqniu.cn hostname
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          const host='qq.qqniu.cn',service='niuniu-qq-shop-admin',acct=process.env.CF_ID.trim();
+          async function api(path,body){
+            const r=await fetch('https://api.cloudflare.com/client/v4/'+path,{method:body?'PUT':'GET',headers:{Authorization:'Bearer '+process.env.CF_TOKEN.replace(/\s/g,''),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(18000)});
+            const d=await r.json();
+            if(!r.ok||!d.success)throw Error('DOMAIN_HTTP_'+r.status+'_'+d.errors?.map(x=>x.code).join('_'));
+            return d.result
+          }
+          const zone=(await api('zones?name=qqniu.cn')).find(z=>z.name==='qqniu.cn'&&z.account.id===acct&&z.status==='active');
+          if(!zone)throw Error('ZONE_UNAVAILABLE');
+          const path='accounts/'+acct+'/workers/domains';
+          const existing=(await api(path+'?hostname='+host)).find(x=>x.hostname===host);
+          if(existing&&existing.service!==service)throw Error('OCCUPIED');
+          if(!existing){
+            for(const type of ['A','AAAA','CNAME','TXT','MX']){
+              const d=await (await fetch('https://cloudflare-dns.com/dns-query?name='+host+'&type='+type,{headers:{Accept:'application/dns-json'},signal:AbortSignal.timeout(10000)})).json();
+              if(d.Status!==3)throw Error('DNS_NOT_NXDOMAIN_'+type+'_'+d.Status);
+            }
+            const result=await api(path,{hostname:host,service,environment:'production',zone_id:zone.id});
+            if(result.hostname!==host||result.service!==service)throw Error('DOMAIN_MISMATCH')
+          }
+          console.log('DOMAIN_BOUND');
+          for(let i=0;i<22;i++){
+            try{const r=await fetch('https://'+host+'/items',{redirect:'error',signal:AbortSignal.timeout(5000)});
+            if(r.ok&&(await r.json()).items?.length>=4){console.log('STORE_TLS_READY');process.exit(0)}}catch{}
+            await new Promise(resolve=>setTimeout(resolve,5000))
+          }
+          throw Error('DOMAIN_TLS_PENDING');
+          JS

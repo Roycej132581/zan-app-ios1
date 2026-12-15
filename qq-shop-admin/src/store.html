@@ -1,0 +1,72 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>牛哞哞商城</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;color:#172749;background:linear-gradient(150deg,#dbeaff,#f6f8ff 55%,#d4f4f2);font:16px/1.55 system-ui}main{max-width:480px;margin:auto;padding:24px 17px 70px}header,article{display:flex;align-items:center;justify-content:space-between;gap:8px}header{font-size:21px;font-weight:800}aside,section,article{border-radius:23px;margin:14px 0;padding:18px;background:#ffffffd9;border:1px solid white;box-shadow:0 8px 24px #1c468309}aside{background:linear-gradient(125deg,#1747d6,#4d91f9);color:white;padding:22px}h1,h2{font-size:22px;margin:5px 0}h2{font-size:18px}button,a{background:#1d59dc;border:0;border-radius:25px;color:white;padding:12px 18px;display:inline-block;font:600 15px system-ui;text-decoration:none;cursor:pointer}button:disabled{opacity:.52}header button,.light{background:white;color:#2056d6}small{color:#546887}input:not([type=checkbox]),code{width:100%;display:block;padding:12px;border:1px solid #dae5fe;border-radius:12px;margin:12px 0;font:16px monospace;background:#f2f6ff;word-break:break-all;user-select:all}p{overflow-wrap:anywhere}#notice{color:#954100}label{display:block;margin:12px 0}strong{color:#1956ce}article div{min-width:0;flex:1;overflow-wrap:anywhere}article span{font-weight:bold;color:#4267cc}button,a{margin:4px 0}
+</style>
+<main><header>🐮 牛哞哞商城<button id="mine">我的订单</button></header>
+<aside>NIUNIU　/　自助购买<h1>付款后，回到这里提卡</h1>不需要 QQ 私聊。请单独保存取件码。</aside>
+<p id="notice" role="status">商品加载中… 若一直没有显示，请用浏览器打开并允许脚本运行。</p>
+<div id="panel"></div><button class="light" id="home">刷新商品</button>
+<p><small>每笔订单都有独立取件码。持码人可查看该笔订单和卡密，请勿发到群里。支付遇到异常时，请先查询订单，避免重复付款。</small></p></main>
+<script>
+const el=id=>document.getElementById(id),panel=el('panel'),msg=el('notice');
+let busy=false,clock;
+const price=n=>'¥'+(n/100).toFixed(2);
+function add(parent,tag,text,click){const e=document.createElement(tag);e.textContent=text;if(click){e.type='button';e.onclick=()=>run(click)}parent.append(e);return e}
+function reset(){clearInterval(clock);panel.replaceChildren();msg.textContent=''}
+async function run(fn){
+ if(busy)return;busy=true;msg.textContent='正在处理…';
+ try{await fn();if(msg.textContent==='正在处理…')msg.textContent=''}
+ catch(e){msg.textContent=({NO_STOCK:'已售罄，请刷新商品。',PRICE_CHANGED:'价格已变动，请重新选择。',PAYMENT_PAUSED:'暂未开放付款。',PAYMENT_DISABLED:'付款暂时关闭。',NOT_PAID:'到账尚未确认，请稍后查询。',LIMIT:'操作较频繁，请稍后重试。',ORDER_NOT_FOUND:'请核对取件码。',EXISTING_REQUEST:'请先查询已有订单。',INVALID_INPUT:'请核对输入内容。'})[e.message]||'暂时无法确认结果，请保留取件码，稍后查询，勿重复付款。'}
+ finally{busy=false}
+}
+async function api(path,data){
+ const r=await fetch('./'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(20000)}:{cache:'no-store',signal:AbortSignal.timeout(10000)});
+ const d=await r.json();if(!r.ok)throw Error(d.error);return d
+}
+async function home(){
+ reset();msg.textContent='正在处理…';const d=await api('items');
+ add(panel,'h2','全部商品');
+ if(!d.items.length)add(panel,'p','暂无商品');
+ d.items.forEach((v,i)=>{const row=add(panel,'article','');add(row,'span',String(i+1).padStart(2,'0'));if(v.hasImage){const img=add(row,'img','');img.width=54;img.height=54;img.style.cssText='object-fit:cover;border-radius:12px';img.alt='';img.loading='lazy';img.src='./photo/'+encodeURIComponent(v.id)}const info=add(row,'div','');add(info,'b',v.name);add(info,'br','');if(v.description){const desc=add(info,'small',v.description);desc.style.cssText='display:block;white-space:pre-wrap'}add(info,'strong',price(v.cents));add(row,'button',v.available?'购买':'售罄',()=>prepare(v)).disabled=!v.available})
+}
+function recent(){try{return JSON.parse(localStorage.getItem('niu-receipts')||'[]')}catch{return []}}
+function remember(code,name){try{localStorage.setItem('niu-receipts',JSON.stringify([{code,name},...recent().filter(x=>x.code!==code)].slice(0,20)))}catch{}}
+function prepare(v){
+ reset();const box=add(panel,'section',''),code=Array.from(crypto.getRandomValues(new Uint8Array(24)),n=>n.toString(16).padStart(2,'0')).join('');
+ add(box,'h2',v.name+' · '+price(v.cents));add(box,'p','先保存你的取件码，换设备或浏览器时凭此码查询。');add(box,'code',code);
+ add(box,'button','复制取件码',async()=>{try{await navigator.clipboard.writeText(code);msg.textContent='已复制，请妥善保存'}catch{msg.textContent='请长按取件码复制'}}).className='light';
+ const label=add(box,'label',''),check=add(label,'input','');check.type='checkbox';label.append(' 我已保存取件码');
+ const note=add(box,'label',''),save=add(note,'input','');save.type='checkbox';note.append(' 在本机记住此订单（公共设备勿选）');
+ const start=add(box,'button','创建支付宝订单',async()=>{
+ if(!check.checked)return;if(save.checked)remember(code,v.name);start.disabled=true;
+ add(box,'button','查询本单',()=>lookup(code));
+ const d=await api('checkout',{code,sku:v.id,cents:v.cents});await lookup(code,d)
+ });start.disabled=true;check.onchange=()=>start.disabled=!check.checked
+}
+function mine(){
+ reset();const box=add(panel,'section','');add(box,'h2','凭取件码查询');const input=add(box,'input','');input.placeholder='粘贴 48 位取件码';input.autocomplete='off';input.type='password';
+ add(box,'button','查询订单',()=>lookup(input.value.trim()));add(panel,'h2','本机最近记录');
+ for(const r of recent())add(panel,'p','').appendChild(Object.assign(document.createElement('button'),{textContent:r.name+' · 尾号 '+r.code.slice(-6),onclick:()=>run(()=>lookup(r.code))}));
+ if(!recent().length)add(panel,'small','暂无本机记录')
+}
+async function lookup(code,checkout){
+ if(!/^[a-f0-9]{48}$/.test(code))throw Error('INVALID_INPUT');
+ const d=await api('status',{code});reset();const box=add(panel,'section',''),x=d.items[0];
+ if(!x){add(box,'p','暂未查到此码关联的订单，请核对取件码或稍后再试。');add(box,'button','重新查询',()=>lookup(code));return}
+ add(box,'h2',price(x.cents)+' · '+({pending:x.cancelling?'取消处理中':'待付款',paid:'已付款',delivered:'已发货',cancelled:'已取消'}[x.state]||'核对中'));
+ add(box,'small','申请编号');add(box,'p',x.id);
+ const data={code,id:x.id};
+ if(x.state==='pending'&&!x.cancelling){
+ const timer=add(box,'p','');const link=add(box,'a','前往支付宝收银台');link.hidden=true;link.style.display='none';
+ if(checkout&&checkout.id===x.id){link.href=checkout.payUrl;link.style.display='inline-block';link.hidden=false}
+ const tick=()=>{const s=Math.ceil((x.created+240000-Date.now())/1000);timer.textContent=s>0?'付款剩余 '+Math.floor(s/60)+' 分 '+s%60+' 秒':'已超时，请刷新确认关单结果';if(s<=0){link.remove();clearInterval(clock)}};clock=setInterval(tick,1000);tick();
+ if(!checkout)add(box,'button','恢复付款链接',async()=>{if(Date.now()>=x.created+240000)return lookup(code);await lookup(code,await api('checkout',{code,sku:x.sku,cents:x.cents}))});
+ add(box,'button','申请取消',async()=>{if(confirm('确认申请取消本单？')){await api('cancel',data);await lookup(code)}}).className='light'
+ }
+ if(['paid','delivered'].includes(x.state)){
+ add(box,'button','查看专属卡密',async()=>{const r=await api('claim',data);reset();const b=add(panel,'section','');add(b,'h2','专属卡密');add(b,'code',r.card);add(b,'button','隐藏并返回订单',mine);await new Promise(resolve=>setTimeout(resolve,80));if(b.isConnected&&document.visibilityState==='visible')await api('delivered',data)})
+ }
+ add(box,'button','刷新订单',()=>lookup(code,checkout))
+}
+el('home').onclick=()=>run(home);el('mine').onclick=()=>run(mine);run(home)
+</script></html>

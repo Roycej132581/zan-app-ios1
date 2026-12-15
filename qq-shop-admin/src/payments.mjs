@@ -36,7 +36,7 @@ function recordFailure(db,id,stage,e,now){
  db.exec('INSERT INTO payment_failures(order_id,stage,code,updated) VALUES(?,?,?,?) ON CONFLICT(order_id,stage) DO UPDATE SET code=excluded.code,updated=excluded.updated',id,stage,safePaymentError(e),now());
 }
 export function listGatewayPayments(db){
- return db.exec("SELECT g.order_id,g.request_id,g.trade_no,g.cents,g.state,g.created,g.paid_at,o.sku,o.status AS order_status,c.requested AS cancel_requested,cf.code AS create_error,qf.code AS query_error,m.reason AS closure_reason FROM gateway_payments g JOIN shop_orders o ON o.id=g.order_id LEFT JOIN payment_cancel_requests c ON c.order_id=g.order_id LEFT JOIN payment_failures cf ON cf.order_id=g.order_id AND cf.stage='create' LEFT JOIN payment_failures qf ON qf.order_id=g.order_id AND qf.stage='query' LEFT JOIN payment_manual_closures m ON m.order_id=g.order_id ORDER BY g.created DESC LIMIT 100").toArray();
+ return db.exec("SELECT g.order_id,g.request_id,g.trade_no,g.cents,g.state,g.created,g.paid_at,o.sku,CASE WHEN o.buyer LIKE '网页申请 %' THEN 'web' ELSE 'qq' END AS channel,o.status AS order_status,c.requested AS cancel_requested,cf.code AS create_error,qf.code AS query_error,m.reason AS closure_reason FROM gateway_payments g JOIN shop_orders o ON o.id=g.order_id LEFT JOIN payment_cancel_requests c ON c.order_id=g.order_id LEFT JOIN payment_failures cf ON cf.order_id=g.order_id AND cf.stage='create' LEFT JOIN payment_failures qf ON qf.order_id=g.order_id AND qf.stage='query' LEFT JOIN payment_manual_closures m ON m.order_id=g.order_id ORDER BY g.created DESC LIMIT 100").toArray();
 }
 export function gatewayOrder(db,id){return one(db,'SELECT * FROM gateway_payments WHERE order_id=?',id)}
 const active=(db,buyer)=>one(db,"SELECT r.id,r.sku,r.method,r.order_id,o.status FROM qq_requests r LEFT JOIN shop_orders o ON o.id=r.order_id WHERE r.buyer_key=? AND (r.state='requested' OR (r.state='accepted' AND o.status='pending')) ORDER BY r.created DESC LIMIT 1",buyer);
@@ -89,8 +89,10 @@ function reserve(db,catalog,{openid,sku,cents},key,now){
   if(!p||p.cents!==cents)fail('EXISTING_REQUEST');
   return {p,product,newOrder:false};
  }
+ if(/^web_[a-f0-9]{64}$/.test(openid)&&one(db,'SELECT id FROM qq_requests WHERE buyer_key=? LIMIT 1',buyer))fail('EXISTING_REQUEST');
  const r=submit(db,catalog,{openid,sku,method:'alipay'},key);
  const o=review(db,catalog,{id:r.id,action:'accept',checked:true});
+ if(/^web_[a-f0-9]{64}$/.test(openid))db.exec("UPDATE shop_orders SET buyer=? WHERE id=?","网页申请 "+r.id,o.order_id);
  db.exec("INSERT INTO gateway_payments(order_id,request_id,cents,state,created) VALUES(?,?,?,'creating',?)",o.order_id,r.id,cents,now());
  return {p:gatewayOrder(db,o.order_id),product,newOrder:true};
 }

@@ -356,3 +356,62 @@ test('inventory card counts decrease at reservation and never double-deduct on p
  assert.deepEqual([read().total,read().stock,read().reserved,read().paid,read().delivered,read().anomaly],[2,1,0,0,1,0]);
  }finally{f.close()}
 });
+
+import {store,origin} from './src/store.mjs';
+test('store and QQ share real inventory, receipt isolation and retry semantics',async()=>{
+ const f=fixture(),code='a'.repeat(48),other='b'.repeat(48);
+ const shop={async fetch(req){
+  const a=new URL(req.url).pathname.slice(7);
+  const d=await req.json();
+  try{
+   const x=a==='checkout'?await f.svc.checkout(d):a==='status'?{items:status(f.db,d.openid,f.key)}:
+   a==='cancel'?beginBuyerCancellation(f.db,d,f.key):a==='claim'?claim(f.db,d,f.key):delivered(f.db,d,f.key);
+   return Response.json({ok:true,...x});
+  }catch(e){return Response.json({error:e.message},{status:400})}
+ }};
+ const env={SHOP_WEB_ENABLED:'true',SHOP_WEB_CHECKOUT:'true',SHOP_QQ_DELIVERY_ENABLED:'true',SHOP_PAYMENT_VERIFIED:'true',SHOP_CARD_KEY:f.key.toString('hex'),SHOP_WEB_LIMIT:{limit:async()=>({success:true})},INVENTORY:{get:()=>shop,idFromName:x=>x}};
+ const post=async(a,d,from=origin)=>{
+  const body=JSON.stringify(d);
+  const r=await store(new Request(origin+'/'+a,{method:'POST',headers:{Origin:from,'Content-Type':'application/json','Content-Length':String(body.length),'CF-Connecting-IP':'127.0.0.1'},body}),env,'',{});
+  return r.json()
+ };
+ try{
+ const data={...input,code};
+ assert.equal((await post('checkout',data,'https://invalid.example')).error,'DENIED');
+ assert.equal((await post('checkout',{...data,cents:1})).error,'PRICE_CHANGED');
+ env.SHOP_WEB_CHECKOUT='false';assert.equal((await post('checkout',data)).error,'PAYMENT_PAUSED');env.SHOP_WEB_CHECKOUT='true';
+ env.SHOP_WEB_LIMIT.limit=async()=>({success:false});assert.equal((await post('checkout',data)).error,'LIMIT');env.SHOP_WEB_LIMIT.limit=async()=>({success:true});
+ assert.equal(f.calls(),0);
+ const [web,qq]=await Promise.all([post('checkout',data),f.svc.checkout(input)]);
+ assert.ok(web.id);assert.notEqual(web.id,qq.requestId);
+ assert.equal((await post('checkout',data)).id,web.id);
+ assert.equal(f.calls(),2);
+ const counts=()=>inventoryCounts(f.db,catalog)[0];
+ assert.equal(counts().stock,0);assert.equal(counts().reserved,2);
+ const lookup=async()=>(await post('status',{code})).items[0];
+ const row=await lookup();assert.equal(row.state,'pending');assert.ok(!row.order_id);
+ assert.equal((await post('claim',{id:web.id,code})).error,'NOT_PAID');
+ assert.equal((await post('cancel',{id:web.id,code:other})).error,'ORDER_NOT_FOUND');
+ const requests=listRequests(f.db);
+ assert.equal(requests.find(r=>r.id===web.id).channel,'web');
+ assert.equal(requests.find(r=>r.id===qq.requestId).channel,'qq');
+ for(const r of requests)await f.svc.notify(query({id:r.order_id}));
+ assert.equal((await lookup()).state,'paid');
+ assert.equal((await post('claim',{id:web.id,code:other,openid:input.openid})).error,'ORDER_NOT_FOUND');
+ assert.equal((await post('claim',{id:qq.requestId,code,openid:input.openid})).error,'ORDER_NOT_FOUND');
+ const card=(await post('claim',{id:web.id,code})).card;assert.ok(card);
+ assert.notEqual(card,claim(f.db,{id:qq.requestId,openid:input.openid},f.key).card);
+ await post('delivered',{id:web.id,code});assert.equal((await lookup()).state,'delivered');
+ assert.equal((await post('claim',{id:web.id,code})).card,card);
+ assert.equal((await post('checkout',data)).error,'EXISTING_REQUEST');
+ assert.equal(counts().stock,0);assert.equal(counts().anomaly,0);
+ }finally{f.close()}
+});
+test('public host denies admin routes and never returns inventory internals',async()=>{
+ const get=(p,e)=>store(new Request(origin+p),e,'page',{});
+ const env={SHOP_WEB_ENABLED:'true',INVENTORY:{idFromName:x=>x,get:()=>({fetch:async()=>Response.json({ok:true,items:[{name:'月卡',id:'x',available:true,cents:500,cipher:'private',stock:88}]})})}};
+ assert.equal((await get('/',{})).status,404);
+ assert.equal((await get('/api/stock',env)).status,403);
+ assert.equal(await (await get('/',env)).text(),'page');
+ assert.deepEqual((await (await get('/items',env)).json()).items,[{name:'月卡',id:'x',available:true,cents:500}]);
+});

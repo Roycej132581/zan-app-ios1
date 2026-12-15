@@ -23,7 +23,7 @@ jobs:
           import {groupMenuReply} from "./bot-group.mjs";
           assert.equal(typeof configuration,"function");
           assert.match(await groupMenuReply("购买",{token:"fake",fetcher:async()=>Response.json({ok:true,items:[{id:"month",name:"月卡",cents:500,available:true}]})}),/¥5.00/);
-          assert.match(await groupMenuReply("你好",{mentioned:true}),/私聊/);
+          assert.match(await groupMenuReply("你好",{mentioned:true}),/请勿/);
           assert.equal(await groupMenuReply("领取卡密 test"),null);
           console.log("PACKAGED_GROUP_RUNTIME_OK");
           '

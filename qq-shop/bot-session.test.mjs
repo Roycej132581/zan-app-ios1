@@ -11,11 +11,11 @@ console.log('Connection stage and redacted network failure classification passed
 import {groupMenuReply} from './bot-group.mjs';
 const publicFetch=async()=>Response.json({ok:true,items:[{id:'month',name:'月卡',cents:500,available:true}]});
 assert.match(await groupMenuReply('购买',{token:'fake',fetcher:publicFetch}),/¥5.00/);
-assert.match(await groupMenuReply('<@!123> 购买',{token:'fake',fetcher:publicFetch}),/私聊/);
+assert.match(await groupMenuReply('<@!123> 购买',{token:'fake',fetcher:publicFetch}),/请勿/);
 assert.equal(await groupMenuReply('大家好',{token:'fake',fetcher:publicFetch}),null);
 assert.equal(await groupMenuReply('领取卡密 test',{token:'fake',fetcher:publicFetch}),null);
-assert.match(await groupMenuReply('领取卡密 test',{mentioned:true}),/私聊/);
-assert.match(await groupMenuReply('你好',{mentioned:true}),/私聊/);
+assert.match(await groupMenuReply('领取卡密 test',{mentioned:true}),/请勿/);
+assert.match(await groupMenuReply('你好',{mentioned:true}),/请勿/);
 class GroupSocket extends EventTarget{
  constructor(){super();queueMicrotask(()=>this.event({op:10,d:{heartbeat_interval:5000}}));}
  event(p){this.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(p)}))}
@@ -23,7 +23,11 @@ class GroupSocket extends EventTarget{
  close(){}
 }
 let groups=0;
-const groupFetch=async(url,opts)=>{if(url.endsWith('getAppAccessToken'))return Response.json({access_token:'fake'});if(url.endsWith('/gateway/bot'))return Response.json({url:'wss://api.sgroup.qq.com/test',shards:1});groups++;assert.equal(url,'https://api.bot.qq.com/v2/groups/test-group/messages');const d=JSON.parse(opts.body);assert.match(d.content,/私聊/);assert.ok(['group-msg','purchase'].includes(d.msg_id));return Response.json({id:'fake'});};
+const groupFetch=async(url,opts)=>{if(url.endsWith('getAppAccessToken'))return Response.json({access_token:'fake'});if(url.endsWith('/gateway/bot'))return Response.json({url:'wss://api.sgroup.qq.com/test',shards:1});groups++;assert.equal(url,'https://api.bot.qq.com/v2/groups/test-group/messages');const d=JSON.parse(opts.body);assert.match(d.content,/请勿/);assert.ok(['group-msg','purchase'].includes(d.msg_id));return Response.json({id:'fake'});};
 const groupResult=await run({secret:'fake',fetcher:groupFetch,Socket:GroupSocket,durationMs:1100,log:()=>{},groupReply:(message,ctx)=>groupMenuReply(message,{...ctx,token:'fake',fetcher:publicFetch}),reply:()=>{throw Error('group must never enter private checkout')}});
 assert.equal(groups,2);assert.equal(groupResult.sent,2);assert.equal(groupResult.failed,0);
 console.log('Group AT and authorized group message routing, deduplication and private card isolation passed');
+process.env.SHOP_WEB_URL='https://qq.qqniu.cn';
+const publicEntry=await groupMenuReply('购买',{token:'fake',fetcher:publicFetch});
+assert.ok(publicEntry.includes('https://qq.qqniu.cn'));
+assert.doesNotMatch(publicEntry,/私聊|cashier|test-card/);

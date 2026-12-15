@@ -4,7 +4,7 @@ const one=(db,q,...v)=>db.exec(q,...v).toArray()[0];
 const bad=code=>{throw Error(code)};
 export function initRequests(db){db.exec("CREATE TABLE IF NOT EXISTS qq_requests(id TEXT PRIMARY KEY,buyer_key TEXT NOT NULL,sku TEXT NOT NULL,cents INTEGER NOT NULL,method TEXT NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,order_id TEXT UNIQUE)");db.exec("CREATE INDEX IF NOT EXISTS qq_requests_buyer ON qq_requests(buyer_key,created)");db.exec("CREATE TABLE IF NOT EXISTS qq_buyer_contact(buyer_key TEXT PRIMARY KEY,cipher TEXT NOT NULL,updated INTEGER NOT NULL)");db.exec("CREATE TABLE IF NOT EXISTS qq_request_archive(id TEXT PRIMARY KEY,archived INTEGER NOT NULL)");db.exec("CREATE TABLE IF NOT EXISTS payment_cancel_requests(order_id TEXT PRIMARY KEY,requested INTEGER NOT NULL)");}
 const keyFor=(id,key)=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(id)?createHmac('sha256',key).update('buyer:'+id).digest('hex'):bad('INVALID_BUYER');
-const fields="r.id,r.sku,r.cents,r.method,r.created,r.state,r.order_id,o.status AS order_status,c.requested AS cancel_requested";
+const fields="CASE WHEN o.buyer LIKE '网页申请 %' THEN 'web' ELSE 'qq' END AS channel,r.id,r.sku,r.cents,r.method,r.created,r.state,r.order_id,o.status AS order_status,c.requested AS cancel_requested";
 const join=" FROM qq_requests r LEFT JOIN shop_orders o ON r.order_id=o.id LEFT JOIN payment_cancel_requests c ON c.order_id=r.order_id";
 function expire(db){db.exec("UPDATE qq_requests SET state='expired' WHERE state='requested' AND created<?",Date.now()-86400000);}
 export function status(db,openid,key){expire(db);return db.exec("SELECT "+fields+join+" WHERE r.buyer_key=? ORDER BY r.created DESC LIMIT 5",keyFor(openid,key)).toArray();}
