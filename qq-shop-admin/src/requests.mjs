@@ -23,7 +23,7 @@ export function archiveRequests(db,data){
  for(const row of rows)db.exec("INSERT OR IGNORE INTO qq_request_archive(id,archived) VALUES(?,?)",row.id,Date.now());
  return {archived:rows.length};
 }
-export function review(db,catalog,data){expire(db);if(typeof data.id!=='string'||data.id.length>64||!['accept','reject'].includes(data.action)||data.checked!==true)bad('INVALID_INPUT');const r=one(db,'SELECT * FROM qq_requests WHERE id=?',data.id);if(!r||r.state!=='requested')bad('INVALID_STATUS');if(data.action==='reject'){db.exec("UPDATE qq_requests SET state='rejected' WHERE id=?",r.id);return {id:r.id,state:'rejected'};}const o=createOrder(db,catalog,{sku:r.sku,method:r.method,buyer:'QQ申请 '+r.id});db.exec("UPDATE qq_requests SET state='accepted',order_id=? WHERE id=?",o.id,r.id);return{id:r.id,state:'accepted',order_id:o.id};}
+export function review(db,catalog,data,slot=null){expire(db);if(typeof data.id!=='string'||data.id.length>64||!['accept','reject'].includes(data.action)||data.checked!==true)bad('INVALID_INPUT');const r=one(db,'SELECT * FROM qq_requests WHERE id=?',data.id);if(!r||r.state!=='requested')bad('INVALID_STATUS');if(data.action==='reject'){db.exec("UPDATE qq_requests SET state='rejected' WHERE id=?",r.id);return {id:r.id,state:'rejected'};}const o=createOrder(db,catalog,{sku:r.sku,method:r.method,buyer:'QQ申请 '+r.id},slot);db.exec("UPDATE qq_requests SET state='accepted',order_id=? WHERE id=?",o.id,r.id);return{id:r.id,state:'accepted',order_id:o.id};}
 
 // Only a trusted QQ transport provides openid; never accept identity from chat text.
 function ownedPaidOrder(db,data,key){

@@ -27,13 +27,13 @@ test('default gates disabled; no inventory mutation or external calls',async()=>
  const f=fixture({enabled:false});try{assert.equal(paymentEnabled({}),false);assert.equal(paymentEnabled({SHOP_PAYMENT_ENABLED:'true'}),false);await assert.rejects(()=>f.svc.checkout(input),/PAYMENT_DISABLED/);assert.equal(f.calls(),0);assert.equal(f.db.exec('SELECT * FROM shop_orders').toArray().length,0);}finally{f.close();}
 });
 test('checkout reserves once, duplicate checkout reuses link and preserves buyer isolation',async()=>{
- const f=fixture();try{const [a,b]=await Promise.all([f.svc.checkout(input),f.svc.checkout(input)]);const c=await f.svc.checkout(input);assert.equal(a.id,b.id);assert.equal(c.payUrl,'https://pay.336sc.cn/cashier/trade-1');assert.equal(f.calls(),1);assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);assert.equal(status(f.db,'buyer-B',f.key).length,0);assert.throws(()=>getCard(f.db,{id:c.id},f.key),/NOT_PAID/);const other=await f.svc.checkout({...input,openid:'buyer-B'});assert.notEqual(other.id,c.id);assert.notEqual(other.payUrl,c.payUrl);await assert.rejects(()=>f.svc.checkout({...input,openid:'buyer-C'}),/NO_STOCK/);assert.equal(f.calls(),2);}finally{f.close();}
+ const f=fixture();try{const [a,b]=await Promise.all([f.svc.checkout(input),f.svc.checkout(input)]);const c=await f.svc.checkout(input);assert.equal(a.id,b.id);assert.equal(c.payUrl,'https://pay.336sc.cn/cashier/trade-1');assert.equal(f.calls(),1);assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,0);assert.equal(status(f.db,'buyer-B',f.key).length,0);assert.throws(()=>getCard(f.db,{id:c.id},f.key),/NOT_PAID/);const other=await f.svc.checkout({...input,openid:'buyer-B'});assert.notEqual(other.id,c.id);assert.notEqual(other.payUrl,c.payUrl);await assert.rejects(()=>f.svc.checkout({...input,openid:'buyer-C'}),/NO_STOCK/);assert.equal(f.calls(),2);}finally{f.close();}
 });
 test('price mismatch never reserves or calls the provider',async()=>{
  const f=fixture();try{await assert.rejects(()=>f.svc.checkout({...input,cents:1}),/PRICE_CHANGED/);assert.equal(f.calls(),0);assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,0);}finally{f.close();}
 });
 test('failed create quarantines the reservation, no second provider call',async()=>{
- const f=fixture({createFailure:true});try{const a=await f.svc.checkout(input),b=await f.svc.checkout(input);assert.equal(a.state,'review');assert.equal(b.id,a.id);assert.equal(f.calls(),1);assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);assert.throws(()=>getCard(f.db,{id:a.id},f.key),/NOT_PAID/);}finally{f.close();}
+ const f=fixture({createFailure:true});try{const a=await f.svc.checkout(input),b=await f.svc.checkout(input);assert.equal(a.state,'review');assert.equal(b.id,a.id);assert.equal(f.calls(),1);assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,0);assert.throws(()=>getCard(f.db,{id:a.id},f.key),/NOT_PAID/);}finally{f.close();}
 });
 test('verified notification is atomic and idempotent, card remains same after replay',async()=>{
  const f=fixture();try{const a=await f.svc.checkout(input);await assert.rejects(()=>f.svc.notify(new URLSearchParams({out_trade_no:a.id})),/INVALID_NOTIFICATION_SIGNATURE/);assert.equal(status(f.db,input.openid,f.key)[0].order_status,'pending');assert.equal((await f.svc.notify(query(a))).status,'paid');assert.equal((await f.svc.notify(query(a))).status,'paid');assert.equal(gatewayOrder(f.db,a.id).state,'paid');assert.equal(getCard(f.db,{id:a.id},f.key).card,'MOCK-CARD-0');f.transaction(()=>markSent(f.db,{id:a.id,checked:true}));assert.equal((await f.svc.notify(query(a))).status,'delivered');assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);}finally{f.close();}
@@ -53,7 +53,7 @@ test('reconcile ambiguous failed order via verified query, repeat does not alloc
 });
 test('unpaid or mismatched lookup never releases inventory or marks paid',async()=>{
  for(const opts of [{lookupStatus:'0'},{lookupMismatch:true}]){
- const f=fixture({createFailure:true,...opts});try{const a=await f.svc.checkout(input);if(opts.lookupMismatch)await assert.rejects(()=>f.svc.reconcile(a.id),/ORDER_MISMATCH/);else assert.equal((await f.svc.reconcile(a.id)).orderStatus,'pending');assert.throws(()=>getCard(f.db,{id:a.id},f.key),/NOT_PAID/);assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);}finally{f.close();}
+ const f=fixture({createFailure:true,...opts});try{const a=await f.svc.checkout(input);if(opts.lookupMismatch)await assert.rejects(()=>f.svc.reconcile(a.id),/ORDER_MISMATCH/);else assert.equal((await f.svc.reconcile(a.id)).orderStatus,'pending');assert.throws(()=>getCard(f.db,{id:a.id},f.key),/NOT_PAID/);assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,0);}finally{f.close();}
  }
 });
 
@@ -112,7 +112,7 @@ test('online cancellation request retains stock and prevents a new payment link;
  assert.equal(result.closed,false);assert.equal(result.inventoryReleased,false);
  assert.equal((await f.svc.checkout(input)).payUrl,undefined);
  assert.equal(f.calls(),1);
- assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
+ assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,0);
  assert.ok(listGatewayPayments(f.db)[0].cancel_requested);
  await f.svc.notify(query(a));
  assert.equal(gatewayOrder(f.db,a.id).state,'paid');
@@ -131,7 +131,7 @@ test('archive only closed request display records, preserve pending online order
  assert.equal(archiveRequests(f.db,{allClosed:true,checked:true}).archived,1);
  assert.equal(listRequests(f.db).length,1);
  assert.equal(status(f.db,'buyer-B',f.key)[0].state,'rejected');
- assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
+ assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,0);
  const manual=submit(f.db,catalog,{openid:'buyer-C',sku:'monthly',method:'alipay'},f.key);
  const o=review(f.db,catalog,{id:manual.id,action:'accept',checked:true});
  cancelOrder(f.db,{id:o.order_id,checked:true});
@@ -149,7 +149,7 @@ test('buyer cancellation is owner scoped, repeat safe, and preserves pending pay
  assert.equal(beginBuyerCancellation(f.db,{openid:input.openid,id:a.requestId},f.key).newRequest,false);
  assert.ok(status(f.db,input.openid,f.key)[0].cancel_requested);
  assert.equal((await f.svc.checkout(input)).payUrl,undefined);
- assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
+ assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,0);
  await f.svc.notify(query(a));
  assert.throws(()=>beginBuyerCancellation(f.db,{openid:input.openid,id:a.requestId},f.key),/INVALID_STATUS/);
  const r=submit(f.db,catalog,{openid:'buyer-B',sku:'monthly',method:'alipay'},f.key);
@@ -160,7 +160,8 @@ test('buyer cancellation is owner scoped, repeat safe, and preserves pending pay
 });
 
 import {markExpiredPaymentRequests,PAYMENT_WINDOW_MS} from './src/payment-recovery.mjs';
-test('four minute timeout prevents resending payment link, preserves inventory, and still accepts late verified settlement',async()=>{
+test('one minute timeout prevents resending payment link, frees capacity, and still accepts late verified settlement',async()=>{
+ assert.equal(PAYMENT_WINDOW_MS,60000);
  let t=Date.now();
  const f=fixture({lookupStatus:'0',now:()=>t});try{
   const a=await f.svc.checkout(input);assert.ok(a.payUrl);
@@ -171,21 +172,21 @@ test('four minute timeout prevents resending payment link, preserves inventory, 
   t++;
   markExpiredPaymentRequests(f.db,t);
   markExpiredPaymentRequests(f.db,t+1000);
-  assert.equal(listGatewayPayments(f.db)[0].cancel_requested,t);
+  assert.equal(listGatewayPayments(f.db)[0].cancel_requested,t);assert.equal(inventoryCounts(f.db,catalog,t)[0].stock,2);
   assert.equal((await f.svc.checkout(input)).payUrl,undefined);
   assert.equal(f.calls(),1);
-  assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
+  assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,0);
   await f.svc.notify(query(a));
   assert.equal(gatewayOrder(f.db,a.id).state,'paid');
   assert.equal(status(f.db,input.openid,f.key)[0].order_status,'paid');
  }finally{f.close()}
 });
-test('checkout enforces four minute local expiry even before scheduled worker runs',async()=>{
+test('checkout enforces one minute local expiry even before scheduled worker runs',async()=>{
  let t=Date.now();const f=fixture({now:()=>t});try{
   const a=await f.svc.checkout(input);
   t+=PAYMENT_WINDOW_MS;
   assert.equal((await f.svc.checkout(input)).payUrl,undefined);
-  assert.equal(listGatewayPayments(f.db)[0].cancel_requested,t);
+  assert.equal(listGatewayPayments(f.db)[0].cancel_requested,t);assert.equal(inventoryCounts(f.db,catalog,t)[0].stock,2);
   assert.equal(f.calls(),1);
  }finally{f.close()}
 });
@@ -199,7 +200,7 @@ test('gateway diagnostics retain only safe error classifications and never creat
  assert.equal(row.query_error,'PAYMENT_NETWORK_TIMEOUT');
  assert.equal(row.state,'review');
  assert.equal(f.calls(),1);
- assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,1);
+ assert.equal(f.db.exec('SELECT * FROM cards WHERE order_id IS NOT NULL').toArray().length,0);
  }finally{f.close()}
 });
 
@@ -414,4 +415,60 @@ test('public host denies admin routes and never returns inventory internals',asy
  assert.equal((await get('/api/stock',env)).status,403);
  assert.equal(await (await get('/',env)).text(),'page');
  assert.deepEqual((await (await get('/items',env)).json()).items,[{name:'月卡',id:'x',available:true,cents:500}]);
+});
+
+import {fillWaiting,createOrder,confirmOrder} from './src/orders.mjs';
+test('last unit: timed slots, late payment, repeat notification and restock',async()=>{
+ let t=Date.now();const f=fixture({now:()=>t,lookupStatus:'0'});
+ try{
+ const spare=f.raw.prepare("SELECT * FROM cards WHERE id='card-1'").get();
+ f.db.exec("DELETE FROM cards WHERE id='card-1'");
+ const read=()=>inventoryCounts(f.db,catalog,t)[0];
+ const old=await f.svc.checkout(input);
+ assert.equal(read().held,1);
+ t+=59999;assert.equal(read().stock,0);
+ await assert.rejects(f.svc.checkout({...input,openid:'B'}),/NO_STOCK/);
+ assert.throws(()=>f.transaction(()=>createOrder(f.db,catalog,{...input,buyer:'manual',method:'alipay'})),/NO_STOCK/);
+ t++;assert.equal(read().stock,1);
+ const results=await Promise.allSettled(['B','C'].map(openid=>f.svc.checkout({...input,openid})));
+ assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+ const next=results[0].value;assert.ok(next);
+ assert.equal((await f.svc.notify(query(old))).status,'paid_waiting');
+ assert.equal((await f.svc.notify(query(old))).status,'paid_waiting');
+ assert.equal(read().waiting,1);assert.equal(read().held,1);
+ assert.throws(()=>beginBuyerCancellation(f.db,{id:old.requestId,openid:input.openid},f.key),/INVALID_STATUS/);
+ assert.equal((await f.svc.notify(query(next))).status,'paid');
+ assert.equal(claim(f.db,{id:next.requestId,openid:'B'},f.key).card,'MOCK-CARD-0');
+ f.transaction(()=>{
+  f.db.exec('INSERT INTO cards VALUES(?,?,?,?,NULL)',spare.id,spare.sku,spare.cipher,spare.created);
+  fillWaiting(f.db,t,'monthly');
+ });
+ assert.equal(claim(f.db,{id:old.requestId,openid:input.openid},f.key).card,'MOCK-CARD-1');
+ assert.equal((await f.svc.notify(query(old))).status,'paid');
+ assert.deepEqual([read().waiting,read().stock,read().paid,read().anomaly],[0,0,2,0]);
+ }finally{f.close()}
+});
+test('late signed lookups queue in confirmation order and vacant slots drain queue',async()=>{
+ let t=Date.now();const f=fixture({now:()=>t});
+ try{
+ const make=openid=>f.svc.checkout({...input,openid});
+ const a=await make('A'),b=await make('B');t+=60000;
+ await make('C');t+=100;await make('D');
+ for(const x of [b,a])assert.equal((await f.svc.reconcile(x.id)).orderStatus,'paid_waiting');
+ t+=59900;f.transaction(()=>fillWaiting(f.db,t));
+ assert.equal(status(f.db,'B',f.key)[0].order_status,'paid');
+ assert.equal(status(f.db,'A',f.key)[0].order_status,'paid_waiting');
+ t+=100;f.transaction(()=>fillWaiting(f.db,t));
+ assert.equal(status(f.db,'A',f.key)[0].order_status,'paid');
+ assert.notEqual(getCard(f.db,{id:a.id},f.key).card,getCard(f.db,{id:b.id},f.key).card);
+ }finally{f.close()}
+});
+test('pre-upgrade and manual card reservation remains attached to the original order',()=>{
+ const f=fixture();try{
+ const a=createOrder(f.db,catalog,{...input,method:'alipay',buyer:'manual'});
+ const t=Date.now()+600000;
+ assert.equal(inventoryCounts(f.db,catalog,t)[0].stock,1);
+ confirmOrder(f.db,{id:a.id,method:'alipay',receipt:'manual-1',cents:500,checked:true},t);
+ assert.equal(getCard(f.db,{id:a.id},f.key).card,'MOCK-CARD-0');
+ }finally{f.close()}
 });

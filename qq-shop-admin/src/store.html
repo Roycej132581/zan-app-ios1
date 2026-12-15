@@ -33,7 +33,7 @@ function recent(){try{return JSON.parse(localStorage.getItem('niu-receipts')||'[
 function remember(code,name){try{localStorage.setItem('niu-receipts',JSON.stringify([{code,name},...recent().filter(x=>x.code!==code)].slice(0,20)))}catch{}}
 function prepare(v){
  reset();const box=add(panel,'section',''),code=Array.from(crypto.getRandomValues(new Uint8Array(24)),n=>n.toString(16).padStart(2,'0')).join('');
- add(box,'h2',v.name+' · '+price(v.cents));add(box,'p','先保存你的取件码，换设备或浏览器时凭此码查询。');add(box,'code',code);
+ add(box,'h2',v.name+' · '+price(v.cents));add(box,'p','名额保留1分钟。超时请勿支付旧链接，延迟到账缺货时需等待补货。先保存你的取件码，换设备或浏览器时凭此码查询。');add(box,'code',code);
  add(box,'button','复制取件码',async()=>{try{await navigator.clipboard.writeText(code);msg.textContent='已复制，请妥善保存'}catch{msg.textContent='请长按取件码复制'}}).className='light';
  const label=add(box,'label',''),check=add(label,'input','');check.type='checkbox';label.append(' 我已保存取件码');
  const note=add(box,'label',''),save=add(note,'input','');save.type='checkbox';note.append(' 在本机记住此订单（公共设备勿选）');
@@ -53,16 +53,25 @@ async function lookup(code,checkout){
  if(!/^[a-f0-9]{48}$/.test(code))throw Error('INVALID_INPUT');
  const d=await api('status',{code});reset();const box=add(panel,'section',''),x=d.items[0];
  if(!x){add(box,'p','暂未查到此码关联的订单，请核对取件码或稍后再试。');add(box,'button','重新查询',()=>lookup(code));return}
- add(box,'h2',price(x.cents)+' · '+({pending:x.cancelling?'取消处理中':'待付款',paid:'已付款',delivered:'已发货',cancelled:'已取消'}[x.state]||'核对中'));
+ add(box,'h2',price(x.cents)+' · '+({paid_waiting:'已付款待补货',pending:x.cancelling?(d.serverNow>=x.created+d.windowMs?'已超时，到账核对中':'已申请取消'):'待付款',paid:'已付款',delivered:'已发货',cancelled:'已取消'}[x.state]||'核对中'));
  add(box,'small','申请编号');add(box,'p',x.id);
  const data={code,id:x.id};
  if(x.state==='pending'&&!x.cancelling){
  const timer=add(box,'p','');const link=add(box,'a','前往支付宝收银台');link.hidden=true;link.style.display='none';
  if(checkout&&checkout.id===x.id){link.href=checkout.payUrl;link.style.display='inline-block';link.hidden=false}
- const tick=()=>{const s=Math.ceil((x.created+240000-Date.now())/1000);timer.textContent=s>0?'付款剩余 '+Math.floor(s/60)+' 分 '+s%60+' 秒':'已超时，请刷新确认关单结果';if(s<=0){link.remove();clearInterval(clock)}};clock=setInterval(tick,1000);tick();
- if(!checkout)add(box,'button','恢复付款链接',async()=>{if(Date.now()>=x.created+240000)return lookup(code);await lookup(code,await api('checkout',{code,sku:x.sku,cents:x.cents}))});
+ const deadline=Date.now()+Math.max(0,x.created+d.windowMs-d.serverNow);
+ const expired=()=>Date.now()>=deadline;
+ link.onclick=e=>{if(expired()){e.preventDefault();tick()}};
+ const restore=checkout?null:add(box,'button','恢复付款链接',async()=>{if(expired())return lookup(code);await lookup(code,await api('checkout',{code,sku:x.sku,cents:x.cents}))});
+ function tick(){
+  const left=Math.ceil((deadline-Date.now())/1000);
+  timer.textContent=left>0?'付款剩余 '+left+' 秒':'付款时间已到，请刷新查看取消进度。';
+  if(left<=0){link.remove();restore?.remove();clearInterval(clock)}
+ }
+ clock=setInterval(tick,250);tick();
  add(box,'button','申请取消',async()=>{if(confirm('确认申请取消本单？')){await api('cancel',data);await lookup(code)}}).className='light'
  }
+ if(x.state==='paid_waiting')add(box,'p','款项已核实，当前缺货。补货后自动分配，请保留取件码，勿重复付款。');
  if(['paid','delivered'].includes(x.state)){
  add(box,'button','查看专属卡密',async()=>{const r=await api('claim',data);reset();const b=add(panel,'section','');add(b,'h2','专属卡密');add(b,'code',r.card);add(b,'button','隐藏并返回订单',mine);await new Promise(resolve=>setTimeout(resolve,80));if(b.isConnected&&document.visibilityState==='visible')await api('delivered',data)})
  }

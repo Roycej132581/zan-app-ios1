@@ -91,9 +91,9 @@ function reserve(db,catalog,{openid,sku,cents},key,now){
  }
  if(/^web_[a-f0-9]{64}$/.test(openid)&&one(db,'SELECT id FROM qq_requests WHERE buyer_key=? LIMIT 1',buyer))fail('EXISTING_REQUEST');
  const r=submit(db,catalog,{openid,sku,method:'alipay'},key);
- const o=review(db,catalog,{id:r.id,action:'accept',checked:true});
+ const start=now();const o=review(db,catalog,{id:r.id,action:'accept',checked:true},{start,expires:start+PAYMENT_WINDOW_MS});
  if(/^web_[a-f0-9]{64}$/.test(openid))db.exec("UPDATE shop_orders SET buyer=? WHERE id=?","网页申请 "+r.id,o.order_id);
- db.exec("INSERT INTO gateway_payments(order_id,request_id,cents,state,created) VALUES(?,?,?,'creating',?)",o.order_id,r.id,cents,now());
+ db.exec("INSERT INTO gateway_payments(order_id,request_id,cents,state,created) VALUES(?,?,?,'creating',?)",o.order_id,r.id,cents,start);
  return {p:gatewayOrder(db,o.order_id),product,newOrder:true};
 }
 function checkoutView(p){return {id:p.order_id,requestId:p.request_id,cents:p.cents,state:p.state,...(p.state==='pending'&&p.pay_url?{payUrl:p.pay_url}:{})}}
@@ -160,7 +160,7 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
   return transaction(()=>{
    const current=gatewayOrder(db,p.order_id);
    if(!current||!['creating','review','pending','paid'].includes(current.state)||proof.provider!=='mengbai-rsa-v2'||proof.id!==current.order_id||proof.tradeNo!==tradeNo||(current.trade_no&&current.trade_no!==tradeNo)||proof.cents!==current.cents)fail('ORDER_MISMATCH');
-   const result=confirmOrder(db,{id:current.order_id,method:'alipay',cents:current.cents,receipt:'mengbai:'+tradeNo,checked:true});
+   const result=confirmOrder(db,{id:current.order_id,method:'alipay',cents:current.cents,receipt:'mengbai:'+tradeNo,checked:true},now());
    db.exec("UPDATE gateway_payments SET trade_no=?,state='paid',paid_at=COALESCE(paid_at,?) WHERE order_id=?",tradeNo,now(),current.order_id);
    return result;
   });
@@ -178,7 +178,7 @@ export function paymentService({db,transaction,catalog,key,client,enabled=false,
    if(!current||current.cents!==result.cents||(current.trade_no&&current.trade_no!==result.tradeNo))fail('ORDER_MISMATCH');
    db.exec("DELETE FROM payment_failures WHERE order_id=? AND stage='query'",id);
    if(String(result.status)==='1'){
-    const o=confirmOrder(db,{id,method:'alipay',cents:current.cents,receipt:'mengbai:'+result.tradeNo,checked:true});
+    const o=confirmOrder(db,{id,method:'alipay',cents:current.cents,receipt:'mengbai:'+result.tradeNo,checked:true},now());
     db.exec("UPDATE gateway_payments SET trade_no=?,state='paid',paid_at=COALESCE(paid_at,?) WHERE order_id=?",result.tradeNo,now(),id);
     return {id,state:'paid',orderStatus:o.status};
    }

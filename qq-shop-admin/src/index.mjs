@@ -5,7 +5,7 @@ import baseCatalog from './catalog.json';
 import {store,origin} from './store.mjs';
 import page from './store.html';
 import html from './admin.html';
-import {setup,listOrders,createOrder,confirmOrder,cancelOrder,getCard,markSent,inventoryCounts} from './orders.mjs';
+import {setup,fillWaiting,listOrders,createOrder,confirmOrder,cancelOrder,getCard,markSent,inventoryCounts} from './orders.mjs';
 import {initRequests,status,submit,listRequests,archiveRequests,beginBuyerCancellation,saveBuyerContact,adminBuyerContact,review,claim,delivered} from './requests.mjs';
 import {setupSupport,myTickets,openTicket,listTickets,answerTicket} from './support.mjs';
 import {initMonitor,record,overview} from './monitor.mjs';
@@ -72,7 +72,7 @@ export class Inventory extends DurableObject {
  }
  const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
  const service=paymentService({db:this.sql,transaction:fn=>this.ctx.storage.transactionSync(fn),catalog,key,client:clientFor(this.env),enabled:true});
- this.ctx.storage.transactionSync(()=>markExpiredPaymentRequests(this.sql));
+ this.ctx.storage.transactionSync(()=>{markExpiredPaymentRequests(this.sql);fillWaiting(this.sql)});
  return out({ok:true,...await reconcileBatch(this.sql,service)});
  }
  if(p==='/payment-diagnostic'&&req.method==='POST'){
@@ -172,7 +172,7 @@ export class Inventory extends DurableObject {
  const key=Buffer.from(this.env.SHOP_CARD_KEY||'','hex');if(key.length!==32)return out({error:'NOT_CONFIGURED'},503);
  try{const declared=Number(req.headers.get('Content-Length')||0);if(declared>1_100_000)return out({error:'TOO_LARGE'},413);const raw=await req.text();if(raw.length>1_100_000)return out({error:'TOO_LARGE'},413);const {sku,cards}=JSON.parse(raw);if(!products(this.sql,baseCatalog,true).variants.some(v=>v.id===sku)||!Array.isArray(cards)||!cards.length||cards.length>500||cards.some(v=>typeof v!=='string'||!v.trim()||v.length>2048||/[\r\n]/.test(v)))return out({error:'INVALID_INPUT'},400);
  const rows=cards.map(v=>{v=v.trim();return [randomUUID(),sku,seal(v,key),createHmac('sha256',key).update(v).digest('hex'),Date.now()]});
- let added=0;this.ctx.storage.transactionSync(()=>{for(const row of rows){this.sql.exec('INSERT OR IGNORE INTO cards(id,sku,cipher,digest,created) VALUES(?,?,?,?,?)',...row);added+=Number(this.sql.exec('SELECT changes() AS n').one().n);}});
+ let added=0;this.ctx.storage.transactionSync(()=>{for(const row of rows){this.sql.exec('INSERT OR IGNORE INTO cards(id,sku,cipher,digest,created) VALUES(?,?,?,?,?)',...row);added+=Number(this.sql.exec('SELECT changes() AS n').one().n);}fillWaiting(this.sql,Date.now(),sku)});
  return out({ok:true,added,duplicates:rows.length-added,items:this.stock()});
  }catch{return out({error:'IMPORT_FAILED'},400);}
  }

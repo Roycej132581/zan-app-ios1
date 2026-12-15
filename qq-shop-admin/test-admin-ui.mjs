@@ -13,7 +13,7 @@ assert.match(html,/支付宝支付管理/);
 assert.match(html,/SHOP_BOT_DELIVERY_TOKEN/);
 console.log('Admin HTML, script syntax and referenced controls verified');
 
-assert.match(html,/<h1>牛牛购物管理 V2\.2<\/h1>/);
+assert.match(html,/<h1>牛牛购物管理 V2\.3<\/h1>/);
 assert.match(html,/创建一笔 ¥0\.01 测试订单/);
 
 for(const name of ['productsPanel','productPhoto','productName','productIntro','productPrice','saveProduct'])assert.ok(ids.includes(name));

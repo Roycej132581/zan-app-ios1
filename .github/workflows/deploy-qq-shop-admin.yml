@@ -48,11 +48,12 @@ jobs:
           npx --yes wrangler@4 deploy --dry-run --outdir "$tmp/build" --config wrangler.jsonc
           npx --yes wrangler@4 deploy --keep-vars --config wrangler.jsonc
           for i in {1..10}; do
-            if curl -fsS "$url/" -o "$tmp/admin" && grep -q productsPanel "$tmp/admin" && curl -fsS "$url/mall/items" -o "$tmp/items" && jq -e '.items|length>=4' "$tmp/items" >/dev/null; then
+            if curl -fsS "$url/" -o "$tmp/admin" && grep -q '牛牛购物管理 V2.3' "$tmp/admin" && curl -fsS "$url/mall/" -o "$tmp/store" && grep -q '已付款待补货' "$tmp/store" && curl -fsS "$url/mall/items" -o "$tmp/items" && jq -e '.items|length>=4' "$tmp/items" >/dev/null; then
               read_admin payment-config > "$tmp/after"
               jq -e --slurpfile old "$tmp/before" 'def flags: [.paused,.accepting,.verified,.deploymentEnabled,.deliveryEnabled]; .ok and (flags==($old[0]|flags))' "$tmp/after" >/dev/null
               read_admin products | jq -e '.ok and (.items|length>=4)' >/dev/null
-              read_admin stock | jq -e '.ok' >/dev/null
+              read_admin stock | jq -e '.ok and (.items|length>=4) and all(.items[]; (.held|type=="number") and (.waiting|type=="number") and .anomaly==0)' >/dev/null
+              echo V23_QUEUE_STOCK_VALID
               [[ "$(curl -sS -o /dev/null -w '%{http_code}' "$url/api/products")" == 401 ]]
               echo PRODUCT_ADMIN_READY_PAYMENT_FLAGS_PRESERVED
               exit 0
@@ -89,7 +90,10 @@ jobs:
           console.log('DOMAIN_BOUND');
           for(let i=0;i<22;i++){
             try{const r=await fetch('https://'+host+'/items',{redirect:'error',signal:AbortSignal.timeout(5000)});
-            if(r.ok&&(await r.json()).items?.length>=4){console.log('STORE_TLS_READY');process.exit(0)}}catch{}
+            if(r.ok&&(await r.json()).items?.length>=4){
+              const page=await (await fetch('https://'+host+'/',{redirect:'error'})).text();
+              if(page.includes('名额保留1分钟')&&page.includes('已付款待补货')){console.log('STORE_TLS_READY_V23');process.exit(0)}
+            }}catch{}
             await new Promise(resolve=>setTimeout(resolve,5000))
           }
           throw Error('DOMAIN_TLS_PENDING');

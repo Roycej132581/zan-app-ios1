@@ -5,7 +5,7 @@ const skus={'月卡':'qq-level-month','季卡':'qq-level-quarter','半年卡':'q
 const methods={'支付宝':'alipay'};
 const unavailablePayment=/^(?:微信|QQ钱包|QQ支付|购买\s*.+?\s*(?:微信|QQ钱包|QQ支付))$/i;
 const names={'qq-level-month':'月卡','qq-level-quarter':'季卡','qq-level-half-year':'半年卡','qq-level-year':'年卡'};
-const states={requested:'待管理员审核',accepted:'已受理',rejected:'已拒绝',expired:'已过期',pending:'待付款（请勿提前付款）',paid:'已核实到账',delivered:'已发货',cancelled:'已取消'};
+const states={paid_waiting:'已付款待补货，请勿重复支付',requested:'待管理员审核',accepted:'已受理',rejected:'已拒绝',expired:'已过期',pending:'待付款（请勿提前付款）',paid:'已核实到账',delivered:'已发货',cancelled:'已取消'};
 const format=(x,items=[])=>[(items.find(v=>v.id===x.sku)?.name||names[x.sku]||x.sku)+' ¥'+(x.cents/100).toFixed(2),(x.order_status==='pending'&&x.cancel_requested?'取消处理中':states[x.order_status||x.state])||'处理中','申请编号：'+x.id].join('｜');
 const menus=new Map(),ttl=15*60*1000,maxMenus=1000;
 function menuFor(id){const m=menus.get(id);if(m&&m.until>Date.now())return m;menus.delete(id);return null;}
@@ -100,7 +100,7 @@ export async function customerReply(message,openid,{availabilityToken,requestTok
    if(d.state!=='pending'||!d.payUrl||d.cents!==selected.cents)return '订单正在核对中，请勿重复付款。请联系客服。';
    const u=new URL(d.payUrl);if(u.origin!=='https://pay.336sc.cn'||u.username||u.password||u.hash||u.search||!/^\/cashier\/[A-Za-z0-9_-]{1,64}$/.test(u.pathname))return '付款链接异常，请联系客服。';
    if(m)m.selected=null;
-   return '支付宝付款订单：\n'+selected.name+' · ¥'+(d.cents/100).toFixed(2)+'\n订单编号：'+d.requestId+'\n付款链接：'+u.href+'\n到账后请发送“我的订单”查询。请在下单后4分钟内付款；超时系统申请取消。未付款也可发送“取消支付”。'+(deliveryEnabled?'确认到账后发送“领取卡密 '+d.requestId+'”。':'当前自动发卡尚未开放。');
+   return '支付宝付款订单：\n'+selected.name+' · ¥'+(d.cents/100).toFixed(2)+'\n订单编号：'+d.requestId+'\n付款链接：'+u.href+'\n到账后请发送“我的订单”查询。请在下单后1分钟内付款；超时系统申请取消。未付款也可发送“取消支付”。'+(deliveryEnabled?'确认到账后发送“领取卡密 '+d.requestId+'”。':'当前自动发卡尚未开放。');
   }catch{return '付款订单暂时无法确认，请勿重复付款，联系客服核对。';}
  }
  try{

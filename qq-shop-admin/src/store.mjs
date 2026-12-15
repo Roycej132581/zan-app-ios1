@@ -1,3 +1,4 @@
+import {PAYMENT_WINDOW_MS} from './payment-recovery.mjs';
 import {createHmac} from 'node:crypto';
 export const origin='https://qq.qqniu.cn';
 const actions=new Set(['checkout','status','cancel','claim','delivered']);
@@ -41,7 +42,7 @@ export async function store(req,env,page,headers,alias=false){
  const r=await stub.fetch(new Request('https://internal/buyer-'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}));
  const x=await r.json();
  if(!r.ok||!x.ok)return fail(errors.has(x.error)?x.error:'RECHECK');
- if(action==='status')return reply({items:x.items.map(({id,sku,cents,created,order_status,cancel_requested})=>({id,sku,cents,created,state:order_status,cancelling:!!cancel_requested}))});
+ if(action==='status')return reply({serverNow:Date.now(),windowMs:PAYMENT_WINDOW_MS,items:x.items.map(({id,sku,cents,created,order_status,cancel_requested})=>({id,sku,cents,created,state:order_status,cancelling:!!cancel_requested}))});
  if(action==='checkout'){
   if(x.state!=='pending'||x.cents!==data.cents||!/^https:\/\/pay\.336sc\.cn\/cashier\/[A-Za-z0-9_-]{1,64}$/.test(x.payUrl))return fail('RECHECK');
   return reply({id:x.requestId,payUrl:x.payUrl});
