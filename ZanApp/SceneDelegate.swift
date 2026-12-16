@@ -1,7 +1,6 @@
 import UIKit
 import SwiftUI
 import LocalAuthentication
-import Network
 import PhotosUI
 import ImageIO
 
@@ -33,7 +32,7 @@ struct SupportConfiguration: Decodable {
 }
 
 enum NativeHomeCard: String, CaseIterable {
-    case business, purchase, support, announcement, network
+    case business, purchase, support, announcement, tutorial
 }
 
 struct NativeRemoteConfiguration: Codable {
@@ -88,7 +87,6 @@ final class NativeStatus: ObservableObject {
         remote = value
     }
     @Published private(set) var backgroundImage: UIImage? = WallpaperStore.load()
-    @Published var online = false
 
     func changeBackground(_ data: Data) throws {
         guard let image = UIImage(data: data) else { throw WallpaperStore.Failure.invalidImage }
@@ -99,7 +97,6 @@ final class NativeStatus: ObservableObject {
         try WallpaperStore.remove()
         backgroundImage = nil
     }
-    @Published var networkKnown = false
     @Published var announcement = ""
     @Published var releaseNotes = ""
     @Published var support: SupportConfiguration?
@@ -119,7 +116,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UITabBarControllerDeleg
     private var needsUnlock = false
     private var authenticating = false
     private let status = NativeStatus()
-    private let network = NWPathMonitor()
     private weak var tabs: UITabBarController?
     private weak var business: ViewController?
     private var businessNavigation: UINavigationController?
@@ -200,13 +196,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UITabBarControllerDeleg
         self.window = window
         applyTheme(UserDefaults.standard.string(forKey: themeKey) ?? "system")
         window.makeKeyAndVisible()
-        network.pathUpdateHandler = { [weak self] path in
-            DispatchQueue.main.async {
-                self?.status.online = path.status == .satisfied
-                self?.status.networkKnown = true
-            }
-        }
-        network.start(queue: DispatchQueue(label: "niu.network"))
         needsUnlock = UserDefaults.standard.bool(forKey: lockKey)
         if needsUnlock { showShield() }
         else { web.loadViewIfNeeded() }
@@ -314,7 +303,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UITabBarControllerDeleg
             if business?.isViewLoaded == true { business?.checkUpdate(manual: false) }
         }
     }
-    func sceneDidDisconnect(_ scene: UIScene) { network.cancel() }
 }
 
 private enum WallpaperStore {
@@ -500,7 +488,7 @@ private struct NativeHome: View {
                         VStack(alignment: .leading, spacing: 5) {
                             Text("NIUNIU CLOUD").font(.caption.weight(.semibold)).tracking(3).foregroundStyle(theme == "gold" ? Color(red: 0.83, green: 0.68, blue: 0.36) : (studioWhite ? studioAccent : status.remote.accent))
                             Text("牛哞哞云").font(.system(size: 34, weight: .bold))
-                            Text("V8.4 · QQ 对齐修复测试版").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            Text("V8.5 · 测试版").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                             Text(String((status.remote.homeSubtitle ?? "你的专属云端成长助手").prefix(100))).font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -574,13 +562,19 @@ private struct NativeHome: View {
                                     Text("版本说明：" + status.releaseNotes).font(.footnote).foregroundStyle(.secondary)
                                 }
                             }.padding(18).frame(maxWidth: .infinity, alignment: .leading).modifier(GlassPanel())
-                        case .network:
-                            HStack {
-                                Image(systemName: status.networkKnown && status.online ? "wifi" : "wifi.slash")
-                                Text(!status.networkKnown ? "正在检测网络" : status.online ? "设备网络可用" : "设备网络不可用")
-                                Spacer()
-                                Button("设置", action: openSettings)
-                            }.font(.subheadline).padding(18).modifier(GlassPanel())
+                        case .tutorial:
+                            Link(destination: URL(string: "https://docs.qqniu.cn/")!) {
+                                HStack {
+                                    Label("使用教程", systemImage: "book.fill")
+                                        .font(.subheadline.weight(.semibold))
+                                    Spacer()
+                                    Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
+                                }
+                                .padding(18).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .modifier(GlassPanel())
+                            .accessibilityHint("打开牛哞哞云教程网站")
                         }
                     }
                     Text("业务数据以网站实际显示为准").font(.footnote).foregroundStyle(.secondary)
