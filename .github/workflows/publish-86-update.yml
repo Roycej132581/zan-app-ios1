@@ -1,0 +1,129 @@
+name: Publish verified V8.6 IPA to existing update worker
+on:
+  push:
+    branches: [v8.6-qq-login]
+    paths: ['.github/workflows/publish-86-update.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: niu-cloud-update-production
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Normalize and verify deployment credentials
+        run: |
+          python - <<'PY'
+          import os, re, json, urllib.request, urllib.error
+          token=os.environ.get('CLOUDFLARE_API_TOKEN','').strip().strip('"').strip("'").strip()
+          token=re.sub(r'^Bearer\s+', '', token, flags=re.I)
+          token=re.sub(r'\s+', '', token)
+          account=os.environ.get('CLOUDFLARE_ACCOUNT_ID','').strip().strip('"').strip("'").strip()
+          if not re.fullmatch(r'[A-Za-z0-9_-]{20,256}',token):
+              raise SystemExit('::error::API Token format invalid: use only the generated token, not its name or the verification command.')
+          if not re.fullmatch(r'[a-fA-F0-9]{32}',account):
+              raise SystemExit('::error::Account ID format invalid: expected 32 hexadecimal characters.')
+          print('::add-mask::'+token,flush=True)
+          print('::add-mask::'+account,flush=True)
+          req=urllib.request.Request('https://api.cloudflare.com/client/v4/user/tokens/verify',headers={'Authorization':'Bearer '+token})
+          try:
+              with urllib.request.urlopen(req,timeout=20) as res:
+                  result=json.load(res)
+          except urllib.error.HTTPError as e:
+              try:
+                  codes=[x.get('code') for x in json.load(e).get('errors',[])]
+              except Exception:
+                  codes=[]
+              raise SystemExit(f'::error::Cloudflare token verification rejected (HTTP {e.code}, codes {codes})')
+          if not result.get('success') or result.get('result',{}).get('status')!='active':
+              raise SystemExit('::error::Cloudflare token is not active.')
+          with open(os.environ['GITHUB_ENV'],'a') as out:
+              out.write('CLOUDFLARE_API_TOKEN='+token+'\nCLOUDFLARE_ACCOUNT_ID='+account+'\n')
+          print('Cloudflare API token verified active; account ID format valid.')
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: niuniu-8.6-unsigned-ipa
+          run-id: 49744688942
+          github-token: ${{ github.token }}
+          path: incoming
+      - name: Verify exact IPA and preserve live manifest
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, pathlib, plistlib, zipfile
+          p=pathlib.Path('incoming/niuniu-8.6.ipa')
+          expected=pathlib.Path('incoming/niuniu-8.6.sha256').read_text().split()[0]
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==expected=='437dce37ee6c7fee17428b392180c940d507a8abc84f7b9a207a14f51dfa2583'
+          assert p.stat().st_size==int(pathlib.Path('incoming/niuniu-8.6.size').read_text())
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              info=[n for n in z.namelist() if n.startswith('Payload/') and n.count('/')==2 and n.endswith('.app/Info.plist')]
+              assert len(info)==1
+              pl=plistlib.loads(z.read(info[0]))
+              assert pl['CFBundleShortVersionString']=='8.6' and str(pl['CFBundleVersion'])=='860'
+          PY
+          curl --fail --silent --show-error https://update.qqniu.cn/v5.json -o /tmp/live.json
+          python - <<'PY'
+          import json
+          m=json.load(open('/tmp/live.json'))
+          assert m['build']==840, 'Live version changed; stop rather than overwrite'
+          assert m['downloadURL']=='https://update.qqniu.cn/ipa/niuniu-8.4.ipa'
+          PY
+          cp /tmp/live.json app-updates/v5.json
+          curl --fail --silent --show-error https://update.qqniu.cn/ -o app-updates/index.html
+          for f in app-updates/ipa/*; do
+            curl --fail --silent --show-error "https://update.qqniu.cn/ipa/$(basename "$f")" -o /tmp/old.ipa
+            cmp "$f" /tmp/old.ipa
+          done
+          curl -fsS --retry 3 https://update.qqniu.cn/ipa/niuniu-8.4.ipa -o app-updates/ipa/niuniu-8.4.ipa
+          unzip -tq app-updates/ipa/niuniu-8.4.ipa
+          cp incoming/niuniu-8.6.ipa app-updates/ipa/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Deploy new binary without changing advertised version
+        run: |
+          npx --yes wrangler@4 deploy --name niu-cloud-update --assets ./app-updates --compatibility-date 2026-12-07
+      - name: Verify public IPA bytes
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 5 --retry-all-errors https://update.qqniu.cn/ipa/niuniu-8.6.ipa -o /tmp/public.ipa
+          cmp /tmp/public.ipa incoming/niuniu-8.6.ipa
+      - name: Update existing manifest and download page
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          p=pathlib.Path('app-updates/v5.json')
+          m=json.loads(p.read_text())
+          m.update(build=860,version='8.6',downloadURL='https://update.qqniu.cn/ipa/niuniu-8.6.ipa',sha256='437dce37ee6c7fee17428b392180c940d507a8abc84f7b9a207a14f51dfa2583',sizeBytes=4883228,notes='1. 优化 QQ 登录跳转，减少“不支持的 URL”误报。\n2. 无法唤起 QQ 时保留当前页面并提示其他登录方式。\n3. 移除首页广告和底部网络状态提示，新增使用教程入口。',announcement='牛哞哞云 V8.6 已发布，优化 QQ 登录跳转，新增使用教程入口。下载 IPA 后请自行签名安装。')
+          p.write_text(json.dumps(m,ensure_ascii=False,indent=2)+'\n')
+          p=pathlib.Path('app-updates/index.html')
+          s=p.read_text().replace('V8.4 / Build 840','V8.6 / Build 860').replace('niuniu-8.4.ipa','niuniu-8.6.ipa')
+          assert 'Build 860' in s and 'niuniu-8.6.ipa' in s
+          p.write_text(s.replace('适用于 V6.3 及其他旧版本用户。','适用于旧版本用户。'))
+          PY
+          npx --yes wrangler@4 deploy --name niu-cloud-update --assets ./app-updates --compatibility-date 2026-12-07
+      - name: Verify live publication
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 5 https://update.qqniu.cn/v5.json -o /tmp/published.json
+          python - <<'PY'
+          import json
+          m=json.load(open('/tmp/published.json'))
+          assert m['build']==860 and m['version']=='8.6'
+          assert m['downloadURL']=='https://update.qqniu.cn/ipa/niuniu-8.6.ipa'
+          PY
+          curl --fail --silent --show-error https://update.qqniu.cn/ipa/niuniu-8.6.ipa -o /tmp/published.ipa
+          cmp /tmp/published.ipa incoming/niuniu-8.6.ipa
