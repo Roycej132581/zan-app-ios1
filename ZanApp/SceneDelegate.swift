@@ -33,7 +33,7 @@ struct SupportConfiguration: Decodable {
 }
 
 enum NativeHomeCard: String, CaseIterable {
-    case business, purchase, advertisement, support, announcement, network
+    case business, purchase, support, announcement, network
 }
 
 struct NativeRemoteConfiguration: Codable {
@@ -43,19 +43,7 @@ struct NativeRemoteConfiguration: Codable {
     var defaultBackgroundURL: String?
     var homeSubtitle: String?
     var customWallpaperEnabled: Bool?
-    var advertisement: FlagshipAdvertisement?
     var messages: [FlagshipNotice]?
-
-    // The built-in campaign remains available before the first remote configuration fetch.
-    // An explicit remote enabled=false disables it; a remote URL overrides the default.
-    var effectiveAdvertisement: FlagshipAdvertisement {
-        var ad = advertisement ?? FlagshipAdvertisement()
-        if ad.destinationURL == nil { ad.destinationURL = "https://cg.bai66.cc/" }
-        if ad.title == nil { ad.title = "合作推广" }
-        if ad.subtitle == nil { ad.subtitle = "点击查看合作推广页面" }
-        if ad.buttonTitle == nil { ad.buttonTitle = "立即查看" }
-        return ad
-    }
 
     var visibleCards: [NativeHomeCard] {
         let requested = (cardOrder ?? []).compactMap(NativeHomeCard.init(rawValue:))
@@ -64,14 +52,6 @@ struct NativeRemoteConfiguration: Codable {
         for card in requested + NativeHomeCard.allCases {
             // The business tab and settings remain available regardless of remote configuration.
             if !hidden.contains(card), !result.contains(card) { result.append(card) }
-        }
-        // Keep the compact sponsored row directly below the purchase card,
-        // even when a previously cached remote card order places it elsewhere.
-        if result.contains(.advertisement), result.contains(.purchase) {
-            result.removeAll { $0 == .advertisement }
-            if let purchaseIndex = result.firstIndex(of: .purchase) {
-                result.insert(.advertisement, at: purchaseIndex + 1)
-            }
         }
         return result
     }
@@ -95,28 +75,6 @@ struct NativeRemoteConfiguration: Codable {
     static let defaults = NativeRemoteConfiguration()
 }
 
-struct FlagshipAdvertisement: Codable {
-    var enabled: Bool?
-    var title: String?
-    var subtitle: String?
-    var buttonTitle: String?
-    var destinationURL: String?
-    var imageURL: String?
-    var destination: URL? {
-        guard let raw = destinationURL, raw.utf8.count <= 2048,
-              let url = URL(string: raw), url.scheme == "https",
-              let host = url.host, !host.isEmpty, url.user == nil,
-              url.password == nil, url.port == nil else { return nil }
-        return url
-    }
-    var image: URL? {
-        guard let raw = imageURL, raw.utf8.count <= 2048,
-              let url = URL(string: raw), url.scheme == "https", url.host == "update.qqniu.cn",
-              url.user == nil, url.password == nil, url.port == nil,
-              ["jpg", "jpeg", "png", "webp"].contains(url.pathExtension.lowercased()) else { return nil }
-        return url
-    }
-}
 struct FlagshipNotice: Codable, Identifiable {
     let id: String
     let title: String
@@ -576,10 +534,6 @@ private struct NativeHome: View {
                     FlagshipQuickActions(openBusiness: openBusiness, openMessages: openMessages, openSettings: openSettings)
                     ForEach(status.remote.visibleCards, id: \.self) { card in
                         switch card {
-                        case .advertisement:
-                            if status.remote.effectiveAdvertisement.enabled != false {
-                                FlagshipAdPanel(ad: status.remote.effectiveAdvertisement)
-                            }
                         case .purchase:
                             VStack(alignment: .leading, spacing: 12) {
                                 Label("闲鱼购买专区", systemImage: "bag.fill").font(.headline)
@@ -870,67 +824,6 @@ private struct FlagshipQuickActions: View {
             }.padding(.vertical, 16).frame(maxWidth: .infinity)
                 .modifier(GlassPanel())
         }.buttonStyle(.plain)
-    }
-}
-private struct FlagshipAdPanel: View {
-    let ad: FlagshipAdvertisement?
-    @State private var failed = false
-    @State private var confirmExternal = false
-    var body: some View {
-        Button {
-            guard ad?.destination != nil else { return }
-            confirmExternal = true
-        } label: {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9)
-                        .fill(Color.secondary.opacity(0.10))
-                    if let image = ad?.image {
-                        AsyncImage(url: image) { phase in
-                            if case .success(let picture) = phase {
-                                picture.resizable().scaledToFill()
-                            } else {
-                                Image(systemName: "sparkles").font(.subheadline)
-                            }
-                        }.frame(width: 36, height: 36).clipped()
-                    } else {
-                        Image(systemName: "sparkles").font(.subheadline)
-                    }
-                }.frame(width: 36, height: 36).clipShape(RoundedRectangle(cornerRadius: 9))
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 5) {
-                        Text(String((ad?.title ?? "合作推广").prefix(40))).font(.subheadline.weight(.medium)).lineLimit(1)
-                        Text("广告").font(.caption2).foregroundStyle(.secondary)
-                            .padding(.horizontal, 4).padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.10), in: Capsule())
-                    }
-                    Text(String((ad?.subtitle ?? "点击查看合作推广页面").prefix(80)))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Text(String((ad?.buttonTitle ?? "查看").prefix(8))).font(.caption.weight(.medium)).lineLimit(1)
-                Image(systemName: "arrow.up.right").font(.caption2.weight(.semibold))
-            }
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-            .contentShape(Rectangle())
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
-        }
-        .buttonStyle(.plain)
-        .disabled(ad?.destination == nil)
-        .accessibilityHint("打开第三方广告网站")
-        .confirmationDialog("即将打开第三方广告网站", isPresented: $confirmExternal, titleVisibility: .visible) {
-            Button("继续访问") {
-                guard let url = ad?.destination else { return }
-                UIApplication.shared.open(url, options: [:]) { ok in
-                    if !ok { DispatchQueue.main.async { failed = true } }
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("目标网站：" + (ad?.destination?.host ?? "未知") + "。请勿在第三方广告网站输入牛哞哞云账号或密码。")
-        }
-        .alert("无法打开广告", isPresented: $failed) { Button("确定", role: .cancel) {} } message: { Text("请检查网络或联系平台客服。") }
     }
 }
 private struct FlagshipMessages: View {
