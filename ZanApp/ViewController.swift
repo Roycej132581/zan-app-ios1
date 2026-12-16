@@ -116,7 +116,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
             UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
-            UIAction(title: "启用 V8.5 原网页新设计并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
+            UIAction(title: "启用 V8.6 原网页新设计并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
             UIAction(title: remoteStyleEnabled ? "关闭远程网页样式" : "启用远程网页样式", image: UIImage(systemName: "paintbrush")) { [weak self] _ in self?.toggleRemoteWebStyle() },
             UIAction(title: "采集当前网页结构（脱敏）", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in self?.collectWebStructure() },
             UIAction(title: "网页布局诊断报告", image: UIImage(systemName: "stethoscope")) { [weak self] _ in self?.showWebDiagnostics() },
@@ -1108,25 +1108,43 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             decisionHandler(.cancel)
             return
         }
-        if navigationAction.targetFrame?.isMainFrame == true {
-            isHomeGET = (navigationAction.request.httpMethod ?? "GET").uppercased() == "GET" && url == Self.homeURL
-            if !isHomeGET { cancelWebChecks() }
-        }
         let scheme = url.scheme?.lowercased() ?? ""
-        let external = ["tel", "mailto", "mqq", "weixin", "alipay", "alipays", "alipayqr", "sms"]
-        if external.contains(scheme) {
+        if Self.externalSchemes.contains(scheme) {
             decisionHandler(.cancel)
             openExternalURL(url, from: navigationAction)
             return
         }
+        guard ["http", "https", "about", "data", "blob", "javascript", "file"].contains(scheme) else {
+            decisionHandler(.cancel)
+            if navigationAction.navigationType == .linkActivated {
+                updateMessage("无法打开此链接", "当前设备不支持这种链接，请返回页面选择其他方式。")
+            }
+            return
+        }
+        if navigationAction.targetFrame?.isMainFrame == true {
+            isHomeGET = (navigationAction.request.httpMethod ?? "GET").uppercased() == "GET" && url == Self.homeURL
+            if !isHomeGET { cancelWebChecks() }
+        }
         decisionHandler(.allow)
     }
+
+    private static let qqSchemes: Set<String> = [
+        "mqq", "mqqapi", "mqqopensdkapi", "mqqopensdkapiv2", "mqqopensdkapiv3",
+        "mqqopensdkssologin"
+    ]
+    private static let externalSchemes = qqSchemes.union(["tel", "mailto", "weixin", "alipay", "alipays", "alipayqr", "sms"])
 
     private func openExternalURL(_ url: URL, from action: WKNavigationAction) {
         let origin = action.sourceFrame.securityOrigin
         let host = origin.host.lowercased()
+        let isQQ = Self.qqSchemes.contains(url.scheme?.lowercased() ?? "")
+        let qqLoginHost = ["graph.qq.com", "openmobile.qq.com", "connect.qq.com",
+                           "ptlogin2.qq.com", "xui.ptlogin2.qq.com", "ui.ptlogin2.qq.com",
+                           "ssl.ptlogin2.qq.com", "ssl.xui.ptlogin2.qq.com", "ssl.ui.ptlogin2.qq.com",
+                           "qm.qq.com", "qzs.qq.com"].contains(host)
         let trusted = origin.protocol == "https" && (
             host == Self.homeURL.host ||
+            (isQQ && qqLoginHost) ||
             host == "alipay.com" || host.hasSuffix(".alipay.com") ||
             host == "alipay.com.cn" || host.hasSuffix(".alipay.com.cn") ||
             host == "tenpay.com" || host.hasSuffix(".tenpay.com") ||
@@ -1148,7 +1166,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             guard !opened else { return }
             DispatchQueue.main.async {
                 let scheme = url.scheme?.lowercased() ?? ""
-                if scheme == "sms" {
+                if isQQ {
+                    self?.updateMessage("无法唤起 QQ", "请确认已安装 QQ，或在当前页面选择其他登录方式。")
+                } else if scheme == "sms" {
                     self?.updateMessage("无法打开短信应用", "请返回验证页面，复制收件号码和短信内容，手动打开信息 App 发送后继续验证。")
                 } else if scheme == "weixin" {
                     self?.updateMessage("无法打开微信", "请确认已安装微信，或返回原订单使用网站提供的支付方式。请勿重复创建订单。")
@@ -1169,7 +1189,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let scheme = url.scheme?.lowercased() ?? ""
         if ["http", "https"].contains(scheme) {
             webView.load(navigationAction.request)
-        } else if ["tel", "mailto", "mqq", "weixin", "alipay", "alipays", "alipayqr", "sms"].contains(scheme) {
+        } else if Self.externalSchemes.contains(scheme) {
             openExternalURL(url, from: navigationAction)
         }
         return nil
@@ -1194,6 +1214,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let category = nsError.domain == NSURLErrorDomain ? "network" : (nsError.domain == WKErrorDomain ? "webkit" : "other")
         recordWebEvent("navigation_failed_" + category + "_" + String(nsError.code))
         cancelWebChecks()
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorUnsupportedURL {
+            recoveringWebContent = false
+            progressView.isHidden = true
+            webView.scrollView.refreshControl?.endRefreshing()
+            updateMessage("无法打开此链接", "当前设备不支持这种链接，请在页面中选择其他方式。")
+            return
+        }
         if isHomeGET && (webView.url == nil || webView.url == Self.homeURL) {
             progressView.isHidden = true
             webView.scrollView.refreshControl?.endRefreshing()
@@ -1213,7 +1240,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
         let alert = UIAlertController(
             title: "加载失败",
-            message: "无法打开 zan.78dgw.cn，请检查网络后重试。\n（\(nsError.localizedDescription)）",
+            message: "当前页面加载失败，请稍后重试。\n（\(nsError.localizedDescription)）",
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: "重试", style: .default) { [weak self] _ in
