@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -33,6 +33,8 @@ jobs:
           xcodebuild -project ZanApp.xcodeproj -scheme ZanApp -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/zan-build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
           app="$RUNNER_TEMP/zan-build/Build/Products/Release-iphoneos/ZanApp.app"
           test -f "$app/ZanApp"
+          lipo -verify_arch arm64 "$app/ZanApp"
+          test ! -e "$app/embedded.mobileprovision"
           plutil -lint "$app/Info.plist"
           test "$( /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist" )" = "8.7"
           test "$( /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist" )" = "870"
