@@ -116,7 +116,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             UIAction(title: "前进", image: UIImage(systemName: "chevron.right")) { [weak self] _ in self?.goForward() },
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.reloadPage() },
             UIAction(title: "兼容模式：打开业务首页", image: UIImage(systemName: "wrench.and.screwdriver")) { [weak self] _ in self?.openCompatibilityHome() },
-            UIAction(title: "启用 V8.6 原网页新设计并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
+            UIAction(title: "启用 V8.7 原网页新设计并打开首页", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.restoreStyledHome() },
             UIAction(title: remoteStyleEnabled ? "关闭远程网页样式" : "启用远程网页样式", image: UIImage(systemName: "paintbrush")) { [weak self] _ in self?.toggleRemoteWebStyle() },
             UIAction(title: "采集当前网页结构（脱敏）", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in self?.collectWebStructure() },
             UIAction(title: "网页布局诊断报告", image: UIImage(systemName: "stethoscope")) { [weak self] _ in self?.showWebDiagnostics() },
@@ -126,19 +126,24 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: menu)
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        guard !hasStartedBusiness else { return }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        guard !hasStartedBusiness else {
+            if isHomeGET && !webView.isLoading && recoveryPanel == nil {
+                scheduleBlankProbe(for: activeNavigation)
+            }
+            return
+        }
         hasStartedBusiness = true
-        recordWebEvent("visible_initial_load")
-        webView.load(URLRequest(url: Self.homeURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
+        recordWebEvent("business_open_requested")
+        webView.load(URLRequest(url: Self.homeURL, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 30))
     }
 
     private func configurePageScripts(_ controller: WKUserContentController) {
         controller.removeAllUserScripts()
         controller.addUserScript(WKUserScript(source: Self.legacyRouteCleanup, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        guard !compatibilityMode else { return }
-        for script in [Self.loginAutofillScript, Self.glassScript] {
+        let scripts = compatibilityMode ? [Self.loginAutofillScript] : [Self.loginAutofillScript, Self.glassScript]
+        for script in scripts {
             controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
     }
@@ -403,6 +408,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             label.text = message
             return
         }
+        progressView.isHidden = true
+        webView.scrollView.refreshControl?.endRefreshing()
         let panel = UIView()
         panel.translatesAutoresizingMaskIntoConstraints = false
         panel.backgroundColor = .secondarySystemBackground
@@ -447,9 +454,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         recoveryMessage = nil
     }
 
-    private func scheduleBlankProbe(for navigation: WKNavigation?) {
+    private func scheduleBlankProbe(for navigation: WKNavigation?, confirming: Bool = false) {
         blankProbe?.cancel()
-        guard isHomeGET, webView.url == Self.homeURL else { return }
+        guard isHomeGET, webView.url == Self.homeURL, navigation != nil else { return }
         let probe = DispatchWorkItem { [weak self] in
             guard let self = self, self.activeNavigation === navigation,
                   self.isHomeGET, self.webView.url == Self.homeURL, !self.webView.isLoading else { return }
@@ -468,12 +475,17 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 guard let self = self, self.activeNavigation === navigation,
                       self.isHomeGET, self.webView.url == Self.homeURL, !self.webView.isLoading,
                       value as? Bool == true else { return }
-                self.recordWebEvent("empty_dom_detected")
+                guard self.view.window != nil, self.recoveryPanel == nil else { return }
+                if !confirming {
+                    self.scheduleBlankProbe(for: navigation, confirming: true)
+                    return
+                }
+                self.recordWebEvent("empty_dom_confirmed")
                 self.recoverHomeOrShowMessage("业务首页没有显示内容，请使用兼容模式重试。")
             }
         }
         blankProbe = probe
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: probe)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (confirming ? 3.0 : 4.0), execute: probe)
     }
 
     // The business controller lives in its own full-screen navigation stack.
@@ -499,7 +511,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
       }
       scan();
-      new MutationObserver(scan).observe(document.documentElement,{childList:true,subtree:true});
+      let queued = false;
+      new MutationObserver(changes => {
+        if (queued || !changes.some(c => Array.from(c.addedNodes).some(n =>
+          n.nodeType === 1 && (n.matches('input,form') || n.querySelector('input'))))) return;
+        queued = true;
+        requestAnimationFrame(() => { queued = false; scan(); });
+      }).observe(document.documentElement,{childList:true,subtree:true});
     })();
     """#
 
@@ -565,7 +583,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         dismissRecoveryPanel()
         recoveringWebContent = false
         lastRecoveryAt = .distantPast
-        if webView.url == nil { webView.load(URLRequest(url: lastPageURL ?? Self.homeURL)) }
+        attemptedHomeRecovery = false
+        if webView.url == nil { webView.load(URLRequest(url: Self.homeURL)) }
         else { webView.reload() }
     }
 
@@ -1075,6 +1094,24 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         navigationWatchdog = watchdog
         DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: watchdog)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        guard response.isForMainFrame, isHomeGET, response.response.url == Self.homeURL,
+              let http = response.response as? HTTPURLResponse else {
+            decisionHandler(.allow)
+            return
+        }
+        recordWebEvent("home_http_" + String(http.statusCode))
+        if [502, 503, 504].contains(http.statusCode) {
+            cancelWebChecks()
+            activeNavigation = nil
+            decisionHandler(.cancel)
+            showRecoveryPanel("业务服务暂时不可用（HTTP \(http.statusCode)），请稍后重试。")
+            return
+        }
+        decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
